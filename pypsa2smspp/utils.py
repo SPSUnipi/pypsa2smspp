@@ -2081,9 +2081,10 @@ def apply_expansion_overrides(IntermittentUnitBlock_parameters=None, BatteryUnit
     if "BatteryInvestmentCost" not in b:
         b["BatteryInvestmentCost"] = lambda capital_cost, e_nom_extendable: capital_cost if bool(first_scalar(e_nom_extendable)) else 0.0
 
-    # "ConverterInvestmentCost"
+    # "ConverterInvestmentCost": a Store of PyPSA has no converter, whose
+    # power is that of the Links around it, hence no converter design either
     if "ConverterInvestmentCost" not in b:
-        b["ConverterInvestmentCost"] = lambda e_nom_extendable: 1e-12 if bool(first_scalar(e_nom_extendable)) else 0.0
+        b["ConverterInvestmentCost"] = 0.0
 
     # "BatteryMaxCapacityDesign"
     if "BatteryMaxCapacityDesign" not in b:
@@ -2127,8 +2128,7 @@ def apply_expansion_overrides(IntermittentUnitBlock_parameters=None, BatteryUnit
     
     # --- BatteryUnitBlock of a StorageUnit ---
     # p_nom sizes power and energy together, and so does x_battery, which
-    # multiplies the data per MW; with no design and no ConverterMaxPower of
-    # its own the converter follows it
+    # multiplies the data per MW
     su = BatteryUnitBlock_parameters
     if su is not None:
         if "BatteryInvestmentCost" not in su:

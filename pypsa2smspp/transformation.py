@@ -1320,6 +1320,9 @@ class Transformation:
             component,
             dense_cache=getattr(self, "_dense_cache", None)
         )
+        
+        if attr_name == "IntermittentUnitBlock_parameters":
+            self._convert_generation_energy_bounds(converted_dict, n)
 
         dimensions = None
         if attr_name == "BatteryUnitBlock_parameters":
@@ -1426,6 +1429,32 @@ class Transformation:
             )
         return float(weights[0])
 
+    @staticmethod
+    def _convert_generation_energy_bounds(variables, n):
+        """Convert PyPSA's weighted energy limits to sums of snapshot powers.
+
+        IntermittentUnitBlock uses unit coefficients in its horizon constraint,
+        whereas PyPSA uses snapshot_weightings.generators (not objective).
+        A scalar bound can represent this exactly only for uniform weights.
+        """
+        bounds = [variables[key] for key in ("MinGeneration", "MaxGeneration")
+                  if key in variables]
+        if not any(np.isfinite(np.asarray(b["value"], dtype=float)).any()
+                   for b in bounds):
+            return
+        weights = n.snapshot_weightings.loc[n.snapshots, "generators"].to_numpy(dtype=float)
+        if (weights.size == 0 or not np.isfinite(weights).all()
+                or np.any(weights <= 0)
+                or not np.allclose(weights, weights[0], rtol=1e-12, atol=0)):
+            raise ValueError(
+                "Generator e_sum_min/e_sum_max require uniform, positive "
+                "snapshot_weightings.generators for IntermittentUnitBlock; "
+                "nonuniform weights need a weighted energy constraint."
+            )
+        for bound in bounds:
+            bound["value"] = np.asarray(bound["value"], dtype=float) / weights[0]
+
+    ### 6 ###
     def add_demand(self, n):
         """
         Build nodal active power demand for SMS++.
@@ -1461,7 +1490,8 @@ class Transformation:
         apply_time_dependent_link_data_to_lines(
             n=n,
             networkblock=self.networkblock,
-            links=n.links.index.drop(self._conversion_links),
+            links=n.links.index.drop(
+                self._conversion_links.union(self._carrier_links)),
         )
 
 
@@ -2079,8 +2109,13 @@ class Transformation:
                         design_value = design_matrix
                 i_ext += 1
             else:
-                design_value = self.networkblock["Lines"]["variables"]["MaxPowerFlow"]["value"][i]
-
+                # A fixed asset's capacity is not its (possibly time-varying)
+                # available flow limit. Use the preprocessed nominal capacity.
+                reference = getattr(self, "n_preprocessed", n)
+                table = reference.links if block_type == "link" else reference.lines
+                nominal = "p_nom" if block_type == "link" else "s_nom"
+                design_value = float(table.loc[names[i], nominal])
+    
             flow_value = flow_matrix[:, i]
 
             if scenario_name is None:
