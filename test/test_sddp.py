@@ -195,6 +195,19 @@ def test_refused_networks(change, match):
         transformation("sddp_refused").create_model(n, verbose=False)
 
 
+def test_unequal_scenario_weights_are_refused():
+    """
+    SDDPSolver samples the scenarios as equally likely, and the SDDPBlock
+    carries no weight of theirs: a network whose scenarios are not equally
+    likely is refused rather than written with weights it would lose.
+    """
+    n = build_network(scenarios=False)
+    weights = (0.1, 0.15, 0.5, 0.15, 0.1)
+    n.set_scenarios(dict(zip(SCENARIOS, weights)))
+    with pytest.raises(ValueError, match="equally likely"):
+        transformation("sddp_weights").create_model(n, verbose=False)
+
+
 def test_snapshots_per_stage_must_divide():
     with pytest.raises(ValueError, match="does not divide"):
         transformation("sddp_divide", snapshots_per_stage=5).create_model(
