@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import inspect
 
-from pypsa2smspp.constants import STOCHASTIC_PARAMETER_REGISTRY
+from pypsa2smspp.constants import STOCHASTIC_PARAMETER_REGISTRY, hydro_carriers
 from pypsa2smspp.utils import (
     get_bus_demand_matrix,
     get_param_as_dense,
@@ -309,10 +309,7 @@ def _normalize_stochastic_parameters(
             "unit."
         )
 
-    stochastic_type = sp.get("stochastic_type", "tssb")
-
-    # ATTENZIONE: Inseriamo il default come tssb per rendere il codice retrocompatibile
-
+    stochastic_type = sp.get("stochastic_type", None)
     parameters = sp.get("parameters", [])
 
     if parameters is None:
@@ -538,15 +535,22 @@ def get_physical_generators_excluding_carriers(n, carriers) -> List[Any]:
 
 def get_physical_storage_units(n) -> List[Any]:
     """
-    Return physical StorageUnit names.
-
-    In the current transformation, StorageUnit assets are mapped to
-    HydroUnitBlock.
+    Return the physical names of the StorageUnits written as HydroUnitBlocks,
+    i.e., those of carrier hydro or PHS; the other ones are BatteryUnitBlocks.
     """
-    if getattr(n, "storage_units", None) is None or n.storage_units.empty:
-        raise ValueError("No PyPSA StorageUnit assets were found.")
+    names = []
+    if getattr(n, "storage_units", None) is not None \
+            and not n.storage_units.empty:
+        static = _as_physical_component_frame(n.storage_units).reindex(
+            _unique_component_names(n.storage_units.index))
+        carriers = static["carrier"].astype(str).str.strip().str.lower()
+        names = static.index[carriers.isin(hydro_carriers)].tolist()
 
-    return _unique_component_names(n.storage_units.index).tolist()
+    if not names:
+        raise ValueError(
+            "No PyPSA StorageUnit of carrier hydro or PHS was found.")
+
+    return names
 
 
 # =============================================================================
