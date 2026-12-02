@@ -3389,9 +3389,14 @@ class Transformation:
                     f"Please provide self.configfile explicitly."
                 )
             template = default_template_map[block_type]
+            # the InvestmentBlock over a stochastic Block needs the Solver of
+            # the latter, which InvestmentBlock/BSPar.txt does not give
+            if (block_type == "InvestmentBlock"
+                    and self.problem_structure.get("is_stochastic", False)):
+                template = "TSSBlock/TSSBSCfg-IB.txt"
             # modules make the design integer, which the BundleSolver of the
             # InvestmentBlock has to be told to keep integer
-            if (block_type == "InvestmentBlock"
+            elif (block_type == "InvestmentBlock"
                     and getattr(self, "_investment_modules", False)):
                 template = "InvestmentBlock/BSPar-int.txt"
             configfile = pysmspp.SMSConfig(template=str(template))
