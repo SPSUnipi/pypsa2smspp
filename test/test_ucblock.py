@@ -301,3 +301,27 @@ def test_network_cost_not_one_value_is_refused() -> None:
 
 if __name__ == "__main__":
     run_ucblock(test_cases["xlsx_paths"][13])
+
+def test_free_capacity_is_infinite():
+    """
+    An extendable generator with no capital cost and no p_nom_max is fixed at
+    an infinite capacity, and its limits per period are 0, not NaN, where
+    its p_max_pu is 0.
+    """
+    import pandas as pd
+    import pypsa
+
+    from pypsa2smspp.transformation_config import _scaled
+
+    n = pypsa.Network()
+    n.set_snapshots(range(3))
+    n.add("Bus", "b")
+    n.add("Generator", "free", bus="b", p_nom_extendable=True,
+          capital_cost=0.0, p_max_pu=pd.Series([0.0, 0.5, 1.0], n.snapshots))
+    n = preprocess_zero_capital_cost_extendable_generators(n, logger=print)
+    assert np.isinf(n.generators.at["free", "p_nom"])
+    assert not n.generators.at["free", "p_nom_extendable"]
+
+    limit = _scaled(n.generators["p_nom"], n.generators_t.p_max_pu)
+    assert limit["free"].tolist() == [0.0, np.inf, np.inf]
+    assert _scaled(pd.Series([2.0]), pd.Series([0.5])).tolist() == [1.0]

@@ -578,7 +578,7 @@ class Transformation:
 
         n, fixed_investment_generators = preprocess_zero_capital_cost_extendable_generators(
             n,
-            fixed_capacity=1e9,
+            fixed_capacity=np.inf,
             update_bounds=True,
             logger=logger,
             return_fixed_count=True,
@@ -607,7 +607,7 @@ class Transformation:
 
         n, fixed_investment_lines_links = preprocess_zero_capital_cost_extendable_lines_links(
             n,
-            fixed_capacity=1e9,
+            fixed_capacity=np.inf,
             update_bounds=True,
             logger=logger,
             return_fixed_count=True,
