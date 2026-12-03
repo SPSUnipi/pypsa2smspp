@@ -406,6 +406,45 @@ def test_investment_outside_needs_an_investment_block():
         transformation.consistency_check(n)
 
 
+def test_investment_outside_default_configfile(monkeypatch):
+    """
+    With configfile "auto", the InvestmentBlock over the stochastic Block is
+    given TSSBlock/TSSBSCfg-IB.txt, whose BlockConfig gives the Solver of the
+    stochastic Block, and not the template of a deterministic InvestmentBlock.
+    """
+    n, tree = build_two_level_network()
+
+    transformation = Transformation(
+        name="mssb_investment_outside_auto",
+        configfile="auto",
+        enable_thermal_units=False,
+        capacity_expansion_ucblock=False,
+        workdir=str(OUT_TEST / "mssb" / "investment_outside_auto"),
+        stochastic_parameters={
+            "stochastic_type": "mssb",
+            "parameters": STOCHASTIC_PARAMETERS,
+            "tree": tree,
+            "investment_outside": True,
+        },
+        overwrite=True,
+    )
+    transformation.create_model(n, verbose=False)
+
+    templates = []
+    real = pysmspp.SMSConfig.__init__
+
+    def record(self, *args, **kwargs):
+        templates.append(kwargs.get("template"))
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(pysmspp.SMSConfig, "__init__", record)
+    monkeypatch.setattr(transformation.sms_network, "optimize",
+                        lambda **kwargs: kwargs)
+    transformation.optimize(verbose=False)
+
+    assert templates == ["TSSBlock/TSSBSCfg-IB.txt"]
+
+
 # ---------------------------------------------------------------------------
 # the optimum
 # ---------------------------------------------------------------------------
