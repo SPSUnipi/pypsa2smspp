@@ -299,5 +299,31 @@ def test_network_cost_not_one_value_is_refused() -> None:
         cost(n)
 
 
+def test_hydro_carrier_in_lower_case():
+    """
+    A StorageUnit of carrier phs is a HydroUnitBlock, whose turbine, pump
+    and spillway are three generators of the UCBlock, whatever the case of
+    its carrier.
+    """
+    import pandas as pd
+    import pypsa
+
+    n = pypsa.Network()
+    n.set_snapshots(pd.RangeIndex(4))
+    n.add("Bus", "bus")
+    n.add("Load", "load", bus="bus", p_set=50.0)
+    n.add("Generator", "gen", bus="bus", p_nom=100.0, marginal_cost=10.0)
+    n.add("StorageUnit", "pumped", bus="bus", carrier="phs", p_nom=20.0,
+          max_hours=5.0)
+    transformation = Transformation(workdir=OUT_TEST, name="phs_lower_case",
+                                    overwrite=True)
+    transformation.create_model(n, verbose=False)
+
+    assert [unit["block"] for unit in transformation.unitblocks.values()] \
+        == ["IntermittentUnitBlock", "HydroUnitBlock"]
+    assert len(transformation.ucblock_variables["generator_node"]["value"]) \
+        == 4
+
+
 if __name__ == "__main__":
     run_ucblock(test_cases["xlsx_paths"][13])
