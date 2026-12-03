@@ -1089,7 +1089,7 @@ def free_capacity(df, nom, fixed_capacity, dynamic_min_pu=None):
 
 def preprocess_zero_capital_cost_extendable_generators(
     n,
-    fixed_capacity: float = 1e8,
+    fixed_capacity: float = np.inf,
     update_bounds: bool = True,
     logger=print,
     return_fixed_count: bool = False,
@@ -1108,7 +1108,7 @@ def preprocess_zero_capital_cost_extendable_generators(
     ----------
     n : pypsa.Network
         The PyPSA network to preprocess.
-    fixed_capacity : float, default 1e8
+    fixed_capacity : float, default inf
         Capacity assigned to matching generators with no finite p_nom_max.
     update_bounds : bool, default True
         If True, also set p_nom_min and p_nom_max to the capacity when
@@ -1170,7 +1170,7 @@ def preprocess_zero_capital_cost_extendable_generators(
 
 def preprocess_zero_capital_cost_extendable_lines_links(
     n,
-    fixed_capacity: float = 1e9,
+    fixed_capacity: float = np.inf,
     update_bounds: bool = True,
     logger=print,
     return_fixed_count: bool = False,
@@ -1187,7 +1187,7 @@ def preprocess_zero_capital_cost_extendable_lines_links(
     are converted to non-extendable branches, the same treatment applied to
     zero-capital-cost generators: a capacity that costs nothing is best at its
     largest, so the branch is fixed at ``<nom>_max`` when this is finite, and
-    at a large fixed capacity when it is not [see free_capacity()]. A branch
+    at an infinite capacity when it is not [see free_capacity()]. A branch
     that can be expanded at no cost and with no finite bound is otherwise
     unbounded: it maps to a design variable with zero cost and infinite upper
     bound, which is ill-posed (nothing keeps its capacity finite).
@@ -1196,7 +1196,7 @@ def preprocess_zero_capital_cost_extendable_lines_links(
     ----------
     n : pypsa.Network
         The PyPSA network to preprocess.
-    fixed_capacity : float, default 1e9
+    fixed_capacity : float, default inf
         Capacity assigned to matching lines/links with no finite
         ``<nom>_max``.
     update_bounds : bool, default True

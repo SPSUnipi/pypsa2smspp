@@ -1,6 +1,16 @@
 import numpy as np
 
 
+def _scaled(capacity, per_unit):
+    """
+    The capacity times a value per unit of it, e.g., p_nom * p_max_pu, with
+    0 where the value per unit is 0 even if the capacity is infinite (an
+    asset fixed at a capacity with no bound, see free_capacity()), where the
+    product would be NaN.
+    """
+    return (capacity * per_unit).where(per_unit != 0, 0.0)
+
+
 class TransformationConfig:
     """
     Class for defining the configuration parameter of the PyPSA2SMSpp transformation.
@@ -30,8 +40,8 @@ class TransformationConfig:
         self.IntermittentUnitBlock_parameters = {
             # "Gamma": 0.0,
             # "Kappa": 1.0,
-            "MaxPower": lambda p_nom, p_max_pu, p_nom_extendable, capital_cost, p_nom_max: (p_nom * p_max_pu).where(~p_nom_extendable, p_max_pu.where(capital_cost != 0, (p_nom_max * p_max_pu).where(~((p_max_pu == 0) & np.isinf(p_nom_max)), 0.0))),
-            "MinPower": lambda p_nom, p_min_pu, p_nom_extendable: (p_nom * p_min_pu).where(~p_nom_extendable, p_min_pu),
+            "MaxPower": lambda p_nom, p_max_pu, p_nom_extendable, capital_cost, p_nom_max: _scaled(p_nom, p_max_pu).where(~p_nom_extendable, p_max_pu.where(capital_cost != 0, (p_nom_max * p_max_pu).where(~((p_max_pu == 0) & np.isinf(p_nom_max)), 0.0))),
+            "MinPower": lambda p_nom, p_min_pu, p_nom_extendable: _scaled(p_nom, p_min_pu).where(~p_nom_extendable, p_min_pu),
             # "InertiaPower": 1.0,
             "ActivePowerCost": lambda marginal_cost: marginal_cost,
             "MinGeneration": lambda e_sum_min: e_sum_min,
@@ -45,8 +55,8 @@ class TransformationConfig:
             "MinDownTime": lambda min_down_time: min_down_time, 
             "DeltaRampUp": lambda ramp_limit_up, p_nom, p_nom_extendable: ramp_limit_up.where(p_nom_extendable, ramp_limit_up * p_nom).fillna(p_nom.where(~p_nom_extendable, 1.0)),
             "DeltaRampDown": lambda ramp_limit_down, p_nom, p_nom_extendable: ramp_limit_down.where(p_nom_extendable, ramp_limit_down * p_nom).fillna(p_nom.where(~p_nom_extendable, 1.0)),
-            "MaxPower": lambda p_nom, p_max_pu, p_nom_extendable, capital_cost, p_nom_max: (p_nom * p_max_pu).where(~p_nom_extendable, p_max_pu.where(capital_cost != 0, (p_nom_max * p_max_pu).where(~((p_max_pu == 0) & np.isinf(p_nom_max)), 0.0))),
-            "MinPower": lambda p_nom, p_min_pu, p_nom_extendable: (p_nom * p_min_pu).where(~p_nom_extendable, p_min_pu),
+            "MaxPower": lambda p_nom, p_max_pu, p_nom_extendable, capital_cost, p_nom_max: _scaled(p_nom, p_max_pu).where(~p_nom_extendable, p_max_pu.where(capital_cost != 0, (p_nom_max * p_max_pu).where(~((p_max_pu == 0) & np.isinf(p_nom_max)), 0.0))),
+            "MinPower": lambda p_nom, p_min_pu, p_nom_extendable: _scaled(p_nom, p_min_pu).where(~p_nom_extendable, p_min_pu),
             "PrimaryRho": 0.0,
             "SecondaryRho": 0.0,
             "Availability": 1,
@@ -68,8 +78,8 @@ class TransformationConfig:
 
         self.BatteryUnitBlock_parameters = {
             # "Kappa": 1.0,
-            "MaxPower": lambda p_nom, p_max_pu, p_nom_extendable, capital_cost, p_nom_max: (p_nom * p_max_pu).where(~p_nom_extendable, p_max_pu.where(capital_cost != 0, (p_nom_max * p_max_pu).where(~((p_max_pu == 0) & np.isinf(p_nom_max)), 0.0))),
-            "MinPower": lambda p_nom, p_min_pu, p_nom_extendable: (p_nom * p_min_pu).where(~p_nom_extendable, p_min_pu),
+            "MaxPower": lambda p_nom, p_max_pu, p_nom_extendable, capital_cost, p_nom_max: _scaled(p_nom, p_max_pu).where(~p_nom_extendable, p_max_pu.where(capital_cost != 0, (p_nom_max * p_max_pu).where(~((p_max_pu == 0) & np.isinf(p_nom_max)), 0.0))),
+            "MinPower": lambda p_nom, p_min_pu, p_nom_extendable: _scaled(p_nom, p_min_pu).where(~p_nom_extendable, p_min_pu),
             # "DeltaRampUp": np.nan,
             # "DeltaRampDown": np.nan,
             "ExtractingBatteryRho": lambda efficiency_dispatch, snapshots_weighting: snapshots_weighting.iloc[0] / efficiency_dispatch.iloc[0],
@@ -78,7 +88,7 @@ class TransformationConfig:
             "MinStorage": 0.0,
             # per MW of p_nom when extendable, as MaxPower and MinPower, the
             # design (or the scale) giving power and energy together
-            "MaxStorage": lambda p_nom, p_max_pu, max_hours, p_nom_extendable: (p_nom * p_max_pu * max_hours).where(~p_nom_extendable, p_max_pu * max_hours),
+            "MaxStorage": lambda p_nom, p_max_pu, max_hours, p_nom_extendable: _scaled(p_nom, p_max_pu * max_hours).where(~p_nom_extendable, p_max_pu * max_hours),
             "MaxPrimaryPower": 0.0,
             "MaxSecondaryPower": 0.0,
             # no converter limit: PyPSA bounds the store and the dispatch of a
@@ -127,8 +137,8 @@ class TransformationConfig:
         self.Lines_parameters = {
             "StartLine": lambda start_line_idx: start_line_idx.values,
             "EndLine": lambda end_line_idx: end_line_idx.values,
-            "MinPowerFlow": lambda s_nom, s_max_pu, s_nom_extendable: - (s_nom * s_max_pu).where(~s_nom_extendable, s_max_pu),
-            "MaxPowerFlow": lambda s_nom, s_max_pu, s_nom_extendable: (s_nom * s_max_pu).where(~s_nom_extendable, s_max_pu),
+            "MinPowerFlow": lambda s_nom, s_max_pu, s_nom_extendable: - _scaled(s_nom, s_max_pu).where(~s_nom_extendable, s_max_pu),
+            "MaxPowerFlow": lambda s_nom, s_max_pu, s_nom_extendable: _scaled(s_nom, s_max_pu).where(~s_nom_extendable, s_max_pu),
             # the AC lines obey Kirchhoff's voltage law as in PyPSA, whose
             # flows are f = ( theta_0 - theta_1 ) / x_pu_eff; a line with no
             # reactance is a transport one
@@ -144,8 +154,8 @@ class TransformationConfig:
         self.Links_parameters = {
             "StartLine": lambda start_line_idx: start_line_idx.values,
             "EndLine": lambda end_line_idx: end_line_idx.values,
-            "MaxPowerFlow": lambda p_nom, p_max_pu, p_nom_extendable: (p_nom * p_max_pu).where(~p_nom_extendable, p_max_pu),
-            "MinPowerFlow": lambda p_nom, p_min_pu, p_nom_extendable: (p_nom * p_min_pu).where(~p_nom_extendable, p_min_pu),
+            "MaxPowerFlow": lambda p_nom, p_max_pu, p_nom_extendable: _scaled(p_nom, p_max_pu).where(~p_nom_extendable, p_max_pu),
+            "MinPowerFlow": lambda p_nom, p_min_pu, p_nom_extendable: _scaled(p_nom, p_min_pu).where(~p_nom_extendable, p_min_pu),
             "LineSusceptance": lambda p_nom: np.zeros_like(p_nom),
             "Efficiency": lambda efficiency: efficiency,
             "NetworkCost": lambda marginal_cost: marginal_cost.values
