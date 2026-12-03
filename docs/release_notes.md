@@ -14,7 +14,7 @@
 
 ### Minor Changes and Bug Fixes
 
-* Give the InvestmentBlock over a stochastic Block (`investment_outside`) the template `TSSBlock/TSSBSCfg-IB.txt` when `configfile` is "auto": `InvestmentBlock/BSPar.txt` gives no Solver to the stochastic Block, and `investmentblock_solver` stopped
+* Give the InvestmentBlock over a stochastic Block (`investment_outside`) the template `TSSBlock/TSSBSCfg-IB.txt` when `configfile` is "auto": `InvestmentBlock/BSPar.txt` gives no Solver to the stochastic Block, and `investmentblock_solver` stopped [PR #96](https://github.com/SPSUnipi/pypsa2smspp/pull/96)
 * Write a StorageUnit with no converter, PyPSA bounding its store and its dispatch each on its own: with no `ConverterMaxPower` the `BatteryUnitBlock` of an extendable one limited their sum to its power
 * Write a Store with no power limit and no converter, its power being bounded by its levels and by the Links around it, and the turbine of a StorageUnit with `ExactFlowToPower`, so that SMS++ solves the linear program of PyPSA [PR #70](https://github.com/SPSUnipi/pypsa2smspp/pull/70)
 * Write `MaxVolumetric` and `MinVolumetric` of a hydro unit as `[NumberReservoirs][TimeHorizon]`, the order of `HydroUnitBlock`; they were transposed, which SMS++ corrected only with a single reservoir [PR #71](https://github.com/SPSUnipi/pypsa2smspp/pull/71)
