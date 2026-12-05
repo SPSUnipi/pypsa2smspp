@@ -136,6 +136,34 @@ def test_merge_battery_with_free_discharger() -> None:
     assert links["capital_cost"].iloc[0] == 100.0
 
 
+def test_free_capacity_scaled_to_the_demand():
+    import pypsa
+    from pypsa2smspp.utils import (
+        demand_scaled_capacity,
+        preprocess_zero_capital_cost_extendable_lines_links,
+    )
+
+    n = pypsa.Network()
+    n.set_snapshots(range(3))
+    n.add("Bus", ["a", "b"])
+    n.add("Load", "la", bus="a", p_set=[10.0, 40.0, 20.0])
+    n.add("Load", "lb", bus="b", p_set=[30.0, 20.0, 50.0])
+    n.add("Load", "fixed", bus="b", p_set=5.0)
+    n.add("Link", "free", bus0="a", bus1="b", capital_cost=0.0,
+          p_nom_extendable=True)
+
+    # the peak of the total load is 75 (20 + 50 + 5, at the third snapshot)
+    assert demand_scaled_capacity(n) == 750.0
+    assert demand_scaled_capacity(n, factor=2.0) == 150.0
+    assert demand_scaled_capacity(pypsa.Network()) == 1e9
+
+    n, fixed = preprocess_zero_capital_cost_extendable_lines_links(
+        n, fixed_capacity=demand_scaled_capacity(n), logger=lambda msg: None,
+        return_fixed_count=True)
+    assert fixed == 1
+    assert n.links.at["free", "p_nom"] == 750.0
+
+
 def _pump_network():
     n = pypsa.Network()
     n.set_snapshots(pd.date_range('2020-01-01', periods=3, freq='h'))
