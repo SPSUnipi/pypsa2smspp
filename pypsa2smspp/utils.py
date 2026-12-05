@@ -1027,6 +1027,44 @@ def fold_fom_cost_into_capital_cost(n):
     return n
 
 
+def demand_scaled_capacity(n, factor=10.0, fallback=1e9):
+    """
+    The capacity at which an asset with zero capital cost and no finite
+    maximum is fixed, scaled to the demand of the network.
+
+    No asset usefully carries or produces more power than the whole network
+    consumes, hence ``factor`` times the peak of the total load never binds
+    at the optimum; a fixed huge value (e.g., 1e9) does not bind either, but
+    it is badly scaled when the balance rows of the network are relaxed, as
+    in a Lagrangian decomposition of a UCBlock with its balance rows: the
+    Lagrangian subproblem of the network then sees capacities of 1e9 against
+    flows of 1e4, and the LP solver stops on numerical difficulties.
+
+    Parameters
+    ----------
+    n : pypsa.Network
+        The PyPSA network.
+    factor : float, default 10.0
+        How many times the peak of the total load the capacity is.
+    fallback : float, default 1e9
+        The capacity when the network has no load.
+
+    Returns
+    -------
+    float
+        The capacity.
+    """
+    peak = 0.0
+    p_set = n.loads_t.get("p_set")
+    if p_set is not None and not p_set.empty:
+        peak = float(p_set.abs().sum(axis=1).max())
+    if "p_set" in n.loads.columns:
+        static = n.loads.index.difference(
+            p_set.columns if p_set is not None else [])
+        peak += float(n.loads.loc[static, "p_set"].abs().fillna(0.0).sum())
+    return factor * peak if peak > 0.0 else fallback
+
+
 def free_capacity(df, nom, fixed_capacity, dynamic_min_pu=None):
     """
     The capacity at which an extendable asset with zero capital cost is fixed.
