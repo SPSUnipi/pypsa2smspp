@@ -56,18 +56,13 @@ jobs:
 
     - name: Install native and Python dependencies from conda-forge
       run: |
-        conda install --override-channels -c conda-forge --strict-channel-priority -y \
-          --file .github/conda-test-requirements.txt \
+        conda install --override-channels -c conda-forge \
           "python=${{ matrix.python-version }}" "pandas=${{ matrix.pandas-version }}.*" \
-          "smspp-project>=0.7.1"
+          "smspp-project>=0.8.0"
 
-    - name: Install pySMSpp main and pypsa2smspp without resolving dependencies
+    - name: Install pySMSpp main and pypsa2smspp
       run: |
-        git clone --depth 1 --branch main https://github.com/SPSUnipi/pySMSpp.git "$RUNNER_TEMP/pysmspp-main"
-        git -C "$RUNNER_TEMP/pysmspp-main" rev-parse HEAD
-        python -m pip install --no-deps --no-build-isolation "$RUNNER_TEMP/pysmspp-main"
-        python -m pip install --no-deps --no-build-isolation .
-        python -m pip check
+        pip install .[dev]
 
     - name: List environment
       run: |
