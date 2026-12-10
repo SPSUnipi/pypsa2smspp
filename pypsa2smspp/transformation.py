@@ -21,6 +21,7 @@ from pypsa2smspp.constants import (
     conversion_dict,
     nominal_attrs,
     renewable_carriers,
+    hydro_carriers,
     nuclear_rules_default,
     read_nuclear_rules,
     STOCHASTIC_PARAMETER_REGISTRY,
@@ -108,6 +109,19 @@ from pypsa2smspp.stochastic_utils import (
     build_tssb_stochastic_block_data,
     get_stochastic_parameter_asset_names,
     collect_unitblock_indices_by_names_and_type,
+    get_scenario_probabilities,
+    get_physical_storage_units,
+    has_extendable_assets,
+)
+
+from pypsa2smspp.sddp_utils import (
+    normalize_sddp_parameters,
+    sddp_stage_snapshots,
+    build_benders_function,
+    build_sddp_future_cost_path,
+    build_benders_state_path,
+    stage_mapping_paths,
+    build_benders_constants_mapping,
 )
 
 NP_DOUBLE = np.float64
@@ -347,6 +361,16 @@ class Transformation:
               - tracking_period : float
 
             Any other keys are forwarded as solver-constructor kwargs (power-user usage).
+
+        stochastic_parameters : Mapping[str, Any], optional
+            How the scenarios of a stochastic network are written: their
+            "stochastic_type" ("tssb", "mssb" or "sddp") and the
+            "parameters" they change (keys of STOCHASTIC_PARAMETER_REGISTRY).
+            "sddp" writes an SDDPBlock whose stages are blocks of
+            "snapshots_per_stage" consecutive snapshots, each a UCBlock in
+            the file Block_<t>.nc4 of the workdir, the state passed from a
+            stage to the next being the volumes of the hydro StorageUnits;
+            see normalize_sddp_parameters() for its other fields.
         """
         # NB: assign a fresh config directly (do NOT deepcopy). 
         self.config = TransformationConfig()
@@ -433,16 +457,21 @@ class Transformation:
     def create_model(self, n, verbose: bool = True):
         # Keep timings accessible after the run
         self.timer = StepTimer()
-        n.calculate_dependent_values()
-        n.stores['max_hours'] = self.config.max_hours_stores
-        n.storage_units['snapshots_weighting'] = n.snapshot_weightings['stores'].iloc[0]
-        n.stores['snapshots_weighting'] = n.snapshot_weightings['stores'].iloc[0]
-
-        n_direct = get_base_scenario_network(n)
+        self._prepare_network(n)
 
         with step(self.timer, "consistency_check", verbose=verbose):
             self.consistency_check(n)
 
+        # the stages of an SDDPBlock are converted one by one, in files of
+        # their own [see prepare_sddp_interface()]
+        if self.problem_structure.get("stochastic_type") == "sddp":
+            with step(self.timer, "prepare_sddp_interface", verbose=verbose):
+                self.prepare_sddp_interface(n)
+            with step(self.timer, "convert_to_blocks", verbose=verbose):
+                self.sms_network = self.convert_to_blocks()
+            return self.sms_network
+
+        n_direct = get_base_scenario_network(n)
         with step(self.timer, "direct", verbose=verbose):
             self.direct(n_direct)
 
@@ -454,6 +483,13 @@ class Transformation:
 
         return self.sms_network
 
+    def _prepare_network(self, n):
+        """The attributes of n that the conversion reads and PyPSA has not."""
+        n.calculate_dependent_values()
+        n.stores['max_hours'] = self.config.max_hours_stores
+        n.storage_units['snapshots_weighting'] = n.snapshot_weightings['stores'].iloc[0]
+        n.stores['snapshots_weighting'] = n.snapshot_weightings['stores'].iloc[0]
+
     def optimize(self, verbose: bool = True):
         if self.sms_network is None:
             raise ValueError("Model must be created before optimization. Call create_model(n) first.")
@@ -463,6 +499,12 @@ class Transformation:
     def retrieve_solution(self, n, verbose: bool = True):
         if self.result is None:
             raise ValueError("Optimization must be run before retrieving solution. Call optimize() first.")
+        # sddp_solver gives the bounds of the SDDPBlock and its cuts, not a
+        # solution of the network
+        if self.problem_structure.get("stochastic_type") == "sddp":
+            logger.warning("The solution of an SDDPBlock is not read back; "
+                           "its bounds are in the result.")
+            return n
         with step(self.timer, "parse_solution_to_unitblocks", verbose=verbose):
             self.parse_solution_to_unitblocks(self.result.solution, n)
 
@@ -866,7 +908,8 @@ class Transformation:
                 get_bus_idx(n, components_df, components_df.bus, "bus_idx")
                 # a battery pays its marginal cost on the dispatch only, which
                 # a price on the net injection gives only if it never draws
-                battery = ~components_df.carrier.isin(["hydro", "PHS"])
+                battery = ~components_df.carrier.astype(str).str.strip(
+                    ).str.lower().isin(hydro_carriers)
                 drawing = (n.get_switchable_as_dense("StorageUnit", "p_min_pu") < 0).any().reindex(components_df.index, fill_value=False)
                 priced = (n.get_switchable_as_dense("StorageUnit", "marginal_cost") != 0).any().reindex(components_df.index, fill_value=False)
                 for name in components_df.index[battery & drawing & priced]:
@@ -879,7 +922,8 @@ class Transformation:
                                               components_df["bus_idx"].values,
                                               components_df["carrier"]):
                     # the turbine, the pump and the spillway of a hydro unit
-                    k = 3 if carrier in ["hydro", "PHS"] else 1
+                    k = 3 if str(carrier).strip().lower() in hydro_carriers \
+                        else 1
                     generator_node.extend([bus] * k)
                     generator_owner.extend([(components_type, name)] * k)
                     # one storage: the charge of a battery, the reservoir of
@@ -2254,6 +2298,13 @@ class Transformation:
         # --------------------------------------------------
         if self.problem_structure.get("is_stochastic", False):
             stochastic_type = self.problem_structure.get("stochastic_type", None)
+
+            # the stages are UCBlocks in files of their own, which the
+            # SDDPBlock names
+            if stochastic_type == "sddp":
+                self.convert_to_sddp_block(master, name_id="Block_0")
+                self.sms_network = sn
+                return sn
     
             if stochastic_type not in ("tssb", "mssb"):
                 raise ValueError(
@@ -2650,7 +2701,9 @@ class Transformation:
     
     def add_sb_abstract_path(self, sb_block, ap_data, name_id="AbstractPath"):
         """
-        Add the AbstractPath block inside a StochasticBlock.
+        Add the AbstractPath block inside a StochasticBlock, or any other
+        Block; PathElementIndices and PathRangeIndices are written only if
+        ap_data has them.
         """
         ap_block = Block(
             block_type="AbstractPath",
@@ -2674,19 +2727,11 @@ class Transformation:
                 ("TotalLength",),
                 ap_data["PathGroupIndices"],
             ),
-            PathElementIndices=Variable(
-                "PathElementIndices",
-                "u4",
-                ("TotalLength",),
-                ap_data["PathElementIndices"],
-            ),
-            PathRangeIndices=Variable(
-                "PathRangeIndices",
-                "u4",
-                ("TotalLength",),
-                ap_data["PathRangeIndices"],
-            ),
         )
+        for key in ("PathElementIndices", "PathRangeIndices"):
+            if key in ap_data:
+                ap_block.add_variable(key, "u4", ("TotalLength",),
+                                      ap_data[key])
     
         sb_block.add_block(name_id, block=ap_block)
         return sb_block
@@ -3334,7 +3379,8 @@ class Transformation:
         Solver/config selection is based on the top-level problem structure:
         - deterministic UCBlock
         - deterministic InvestmentBlock
-        - stochastic TwoStageStochasticBlock
+        - stochastic TwoStageStochasticBlock, MultiStageStochasticBlock or
+          SDDPBlock
         """
     
         if self.sms_network is None:
@@ -3346,12 +3392,15 @@ class Transformation:
         if self.problem_structure.get("is_stochastic", False):
             stochastic_type = self.problem_structure.get("stochastic_type", None)
     
-            if stochastic_type not in ("tssb", "mssb"):
+            if stochastic_type not in ("tssb", "mssb", "sddp"):
                 raise ValueError(
                     f"Unsupported stochastic_type in optimize: {stochastic_type!r}"
                 )
     
-            if self.problem_structure.get("investment_outside", False):
+            if stochastic_type == "sddp":
+                block_type = "SDDPBlock"
+                inner_block_name = "Block_0"
+            elif self.problem_structure.get("investment_outside", False):
                 # the stochastic Block is wrapped by an InvestmentBlock, which
                 # is therefore the one the Solver is attached to
                 block_type = "InvestmentBlock"
@@ -3378,6 +3427,7 @@ class Transformation:
             "InvestmentBlock": "InvestmentBlock/BSPar.txt",
             "TwoStageStochasticBlock": "TSSBlock/TSSBSCfg.txt",
             "MultiStageStochasticBlock": "TSSBlock/TSSBSCfg.txt",
+            "SDDPBlock": "SDDPBlock/SDDPSCfg.txt",
         }
     
         cfg = self.configfile
@@ -3420,6 +3470,9 @@ class Transformation:
         fp_temp = str(workdir / str(self.fp_temp).format(name=self.name))
         fp_log = None if self.fp_log is None else str(workdir / str(self.fp_log).format(name=self.name))
         fp_solution = None if self.fp_solution is None else str(workdir / str(self.fp_solution).format(name=self.name))
+        # sddp_solver writes the cuts, not a Solution of the SDDPBlock
+        if block_type == "SDDPBlock":
+            fp_solution = None
     
         # --------------------------------------------------
         # Overwrite policy
@@ -3443,6 +3496,10 @@ class Transformation:
         if block_type == "MultiStageStochasticBlock":
             solver_options.setdefault("smspp_solver", "TSSBSolver")
             solver_options.setdefault("solver_path", "mssb_solver")
+        # the meta-BlockConfig of the UCBlocks of the stages, next to the
+        # BlockSolverConfig of the SDDPBlock
+        if block_type == "SDDPBlock":
+            solver_options.setdefault("B", "SDDPBCfg.txt")
     
         self.result = self.sms_network.optimize(
             configfile=configfile,
@@ -3493,11 +3550,30 @@ class Transformation:
                     "in stochastic_parameters."
                 )
     
-            if self.problem_structure["stochastic_type"] not in ("tssb", "mssb"):
+            if self.problem_structure["stochastic_type"] not in ("tssb", "mssb",
+                                                                 "sddp"):
                 raise ValueError(
                     f"Unsupported stochastic type: "
                     f"{self.problem_structure['stochastic_type']!r}"
                 )
+
+            if self.problem_structure["stochastic_type"] == "sddp":
+                self.sddp_parameters = normalize_sddp_parameters(
+                    self.stochastic_parameters, len(n.snapshots))
+                # the stages see the capacities, and nothing decides them
+                if has_extendable_assets(n):
+                    raise ValueError(
+                        "An SDDPBlock has no first-stage design: fix the "
+                        "capacities of the extendable assets (e.g., at an "
+                        "optimum of the expansion) before converting.")
+                # the state passed from a stage to the next is the volume
+                # of their reservoirs
+                get_physical_storage_units(n)
+                weights = get_scenario_probabilities(n)
+                if not np.allclose(weights, weights[0]):
+                    raise ValueError(
+                        "SDDPSolver samples the scenarios as equally likely, "
+                        "and those of the network are not.")
 
             if ( self.problem_structure.get("investment_outside", False)
                  and not self.problem_structure.get("has_investment_block",
@@ -3885,7 +3961,30 @@ class Transformation:
     
     def build_tssb_stochastic_block(self, n):
         """
-        Build the StochasticBlock payload for TSSB.
+        Build the StochasticBlock payload for TSSB [see
+        build_tssb_data_mappings()].
+        """
+        stochastic_block = build_tssb_stochastic_block_data(
+            self.build_tssb_data_mappings(n))
+        self._set_stochastic_block_dimensions(stochastic_block)
+        return stochastic_block
+
+    def _set_stochastic_block_dimensions(self, stochastic_block):
+        """The dimensions of the StochasticBlock of the given payload."""
+        self.dimensions["tssb"]["sb"] = {
+            "NumberDataMappings": stochastic_block["NumberDataMappings"],
+            "SetSize_dim": int(stochastic_block["SetSize"].shape[0]),
+            "SetElements_dim": int(stochastic_block["SetElements"].shape[0]),
+            "AbstractPath": {
+                "PathDim": int(stochastic_block["AbstractPath"]["PathDim"]),
+                "TotalLength": int(stochastic_block["AbstractPath"]["TotalLength"]),
+            },
+        }
+
+    def build_tssb_data_mappings(self, n):
+        """
+        Build the data mappings of the StochasticBlock, whose paths start
+        from the UCBlock.
 
         Demand maps directly to UCBlock::set_active_power_demand.
         UnitBlock-level stochastic parameters are mapped one asset at a time
@@ -3986,22 +4085,248 @@ class Transformation:
         if self.hydro_system:
             data_mappings = hydro_system_mapping_paths(data_mappings,
                                                        self.unitblocks)
-        stochastic_block = build_tssb_stochastic_block_data(data_mappings)
+        return data_mappings
 
-        self.dimensions["tssb"]["sb"] = {
-            "NumberDataMappings": stochastic_block["NumberDataMappings"],
-            "SetSize_dim": int(stochastic_block["SetSize"].shape[0]),
-            "SetElements_dim": int(stochastic_block["SetElements"].shape[0]),
-            "AbstractPath": {
-                "PathDim": int(stochastic_block["AbstractPath"]["PathDim"]),
-                "TotalLength": int(stochastic_block["AbstractPath"]["TotalLength"]),
+#############################################################################################
+############################## SDDP methods #################################################
+#############################################################################################
+
+    def prepare_sddp_interface(self, n):
+        """
+        Convert the stages of an SDDPBlock.
+
+        Each stage is the network restricted to its snapshots, converted on
+        its own and written in Block_<t>.nc4 of the workdir [see
+        _sddp_stage()]. The scenario of the SDDPBlock is the concatenation of
+        those of its stages, whose data mappings, like the random data
+        groups, start from the beginning of the stage.
+        """
+        params = self.sddp_parameters
+        workdir = Path(self.workdir)
+        workdir.mkdir(parents=True, exist_ok=True)
+
+        stages = []
+        for t, snapshots in enumerate(sddp_stage_snapshots(
+                n.snapshots, params["snapshots_per_stage"])):
+            # PyPSA does not copy a selection of a stochastic network
+            n_stage = n.copy()
+            n_stage.set_snapshots(snapshots)
+            stages.append(self._sddp_stage(n_stage, t, workdir))
+
+        first = stages[0]
+        if not np.allclose(first["scenarios"], first["scenarios"][0]):
+            logger.warning(
+                "SDDPSolver takes the first stage as deterministic, with the "
+                "data of the first scenario: those of the other scenarios in "
+                "it are only read by a simulation of that scenario.")
+        self.sddp_data = {
+            "stages": stages,
+            "scenarios": np.hstack([stage["scenarios"] for stage in stages]),
+            "group_sizes": first["group_sizes"],
+            "initial_state": first["initial_state"],
+            "hydro_system": first["hydro_system"],
+            "polyhedral": first["polyhedral"],
+        }
+        return self.sddp_data
+
+    def _sddp_stage(self, n, index, workdir):
+        """
+        Convert the network n of the stage index of an SDDPBlock, write its
+        UCBlock in workdir/Block_<index>.nc4 and return what the SDDPBlock
+        needs of it.
+
+        The stage has the options of this Transformation, the hydro units in
+        a HydroSystemUnitBlock, whose PolyhedralFunctionBlock receives the
+        cuts, and its scenarios written as those of a TwoStageStochasticBlock.
+        The volume a hydro unit starts the stage from is the state: a cyclic
+        one is written non-cyclic, from initial_state_fraction of its volume
+        (which only the first stage uses), the others from their
+        state_of_charge_initial; and the hydro StorageUnits are moved after
+        the other ones, the HydroSystemUnitBlock having to be the last unit
+        [see add_unit_block()].
+        """
+        stage = Transformation(
+            merge_links=self.merge_links,
+            enable_thermal_units=self.enable_thermal_units,
+            intermittent_carriers=self.intermittent_carriers,
+            hydro_system=True,
+            enable_conversion_units=self.enable_conversion_units,
+            multi_carrier=self.multi_carrier,
+            workdir=self.workdir,
+            name=f"{self.name}_stage_{index}",
+            stochastic_parameters={
+                "stochastic_type": "tssb",
+                "parameters": self.problem_structure["stochastic_parameters"],
             },
+        )
+        stage.nuclear_units = self.nuclear_units
+        if hasattr(self, "merge_selector"):
+            stage.merge_selector = self.merge_selector
+
+        stage._prepare_network(n)
+        stage.consistency_check(n)
+
+        base = get_base_scenario_network(n)
+        hydro = get_physical_storage_units(base)
+        storage_units = base.storage_units
+        cyclic = storage_units.index.isin(hydro) & \
+            storage_units["cyclic_state_of_charge"].astype(bool)
+        storage_units.loc[cyclic, "state_of_charge_initial"] = (
+            self.sddp_parameters["initial_state_fraction"]
+            * storage_units["p_nom"] * storage_units["max_hours"])[cyclic]
+        storage_units.loc[cyclic, "cyclic_state_of_charge"] = False
+        base.components.storage_units.static = storage_units.loc[
+            storage_units.index.drop(hydro).append(pd.Index(hydro))]
+
+        stage.direct(base)
+        dss = stage.build_tssb_dss(n)
+        data_mappings = stage_mapping_paths(stage.build_tssb_data_mappings(n))
+
+        # the reservoirs, in the order of the HydroSystemUnitBlock
+        units = [unit for unit in stage.unitblocks.values()
+                 if unit["block"] == "HydroUnitBlock"]
+        reservoirs, inflows, volumes = [], [], []
+        for j, unit in enumerate(units):
+            number = int(unit["dimensions"]["NumberReservoirs"])
+            inflow = np.asarray(unit["variables"]["Inflows"]["value"],
+                                dtype=float).reshape(number, -1)
+            volume = np.asarray(unit["variables"]["InitialVolumetric"]["value"],
+                                dtype=float).reshape(number, -1)
+            for r in range(number):
+                reservoirs.append((j, r))
+                inflows.append(inflow[r, 0])
+                volumes.append(volume[r, 0])
+
+        hydro_system = min(int(unit["enumerate"].split("_")[-1])
+                           for unit in units)
+
+        # with random inflows, those of the first instant are random as well
+        if "hydro_inflow" in stage.tssb_dss_offsets:
+            start = stage.tssb_dss_offsets["hydro_inflow"]["start"]
+            order = list(stage.tssb_parameter_asset_order["hydro_inflow"])
+            horizon = int(stage.dimensions["UCBlock"]["TimeHorizon"])
+            data_mappings.append(build_benders_constants_mapping(
+                [start + order.index(units[j]["name"]) * horizon + r
+                 for j, r in reservoirs]))
+
+        stochastic_block = build_tssb_stochastic_block_data(data_mappings)
+        stage.tssb_data = {"stochastic_block": stochastic_block}
+        stage._set_stochastic_block_dimensions(stochastic_block)
+
+        sn = SMSNetwork(file_type=SMSFileType.eBlockFile)
+        stage.convert_to_ucblock(sn, 0, "Block_0")
+        filename = f"Block_{index}.nc4"
+        sn.to_netcdf(workdir / filename, force=True)
+
+        return {
+            "transformation": stage,
+            "filename": filename,
+            "scenarios": dss["scenarios"],
+            "group_sizes": [part["scenario_size"] for part in dss["parts"]],
+            "benders_function": build_benders_function(inflows),
+            "state_path": build_benders_state_path(hydro_system, reservoirs),
+            "initial_state": np.array(volumes),
+            "hydro_system": hydro_system,
+            "polyhedral": len(units),
         }
 
-        return stochastic_block
+    def convert_to_sddp_block(self, master, name_id="Block_0"):
+        """
+        Add the SDDPBlock to master.
 
-    
-    
+        SDDPBlock
+        ├── AbstractPath            (to the future cost of each stage)
+        ├── ScenarioGenerator       (the scenarios of the stages, side by side)
+        └── StochasticBlock_<t>     (the data mappings of the stage)
+            └── Block               (BendersBlock)
+                └── BendersBFunction    (the state into the volume balances)
+                    └── Block           (the UCBlock in Block_<t>.nc4)
+
+        The admissible state of every stage, from which the first backward
+        pass starts, is the initial one.
+        """
+        data = self.sddp_data
+        stages = data["stages"]
+        scenarios = data["scenarios"]
+        state = data["initial_state"]
+        time_horizon = len(stages)
+
+        dimensions = {
+            "TimeHorizon": time_horizon,
+            "NumPolyhedralFunctionsPerSubBlock": 1,
+            "SubScenarioSize": scenarios.shape[1] // time_horizon,
+            "NumberRandomDataGroups": len(data["group_sizes"]),
+            "InitialStateSize": len(state),
+            "AdmissibleStateSize": len(state) * time_horizon,
+        }
+        # with no NumSubBlocksPerStage the number of copies of each stage is
+        # left to the solver
+        if self.sddp_parameters["sub_blocks_per_stage"] is not None:
+            dimensions["NumSubBlocksPerStage"] = \
+                self.sddp_parameters["sub_blocks_per_stage"]
+
+        master.add(
+            "SDDPBlock",
+            name_id,
+            id="0",
+            **{key: Dimension(key, value) for key, value in dimensions.items()},
+            SizeRandomDataGroups=Variable(
+                "SizeRandomDataGroups", "u4", ("NumberRandomDataGroups",),
+                np.array(data["group_sizes"], dtype=NP_UINT)),
+            StateSize=Variable("StateSize", "u4", (),
+                               np.array(len(state), dtype=NP_UINT)),
+            InitialState=Variable("InitialState", "double",
+                                  ("InitialStateSize",), state),
+            AdmissibleState=Variable("AdmissibleState", "double",
+                                     ("AdmissibleStateSize",),
+                                     np.tile(state, time_horizon)),
+        )
+        sddp_block = master.blocks[name_id]
+
+        self.add_sb_abstract_path(sddp_block, build_sddp_future_cost_path(
+            data["hydro_system"], data["polyhedral"]))
+
+        sddp_block.add_block("ScenarioGenerator", block=Block(
+            block_type="DiscreteScenarioSet",
+            NumberScenarios=Dimension("NumberScenarios", scenarios.shape[0]),
+            ScenarioSize=Dimension("ScenarioSize", scenarios.shape[1]),
+            Scenarios=Variable("Scenarios", "double",
+                               ("NumberScenarios", "ScenarioSize"),
+                               scenarios),
+        ))
+
+        for t, stage in enumerate(stages):
+            bf = stage["benders_function"]
+            benders_function = Block().from_kwargs(
+                NumVar=Dimension("NumVar", bf["NumVar"]),
+                NumRow=Dimension("NumRow", bf["NumRow"]),
+                NumNonzero=Dimension("NumNonzero", bf["NumNonzero"]),
+                Column=Variable("Column", "u4", ("NumNonzero",), bf["Column"]),
+                A=Variable("A", "double", ("NumNonzero",), bf["A"]),
+                NumNonzeroAtRow=Variable("NumNonzeroAtRow", "u4", ("NumRow",),
+                                         bf["NumNonzeroAtRow"]),
+                b=Variable("b", "double", ("NumRow",), bf["b"]),
+                ConstraintSide=Variable("ConstraintSide", "S1", ("NumRow",),
+                                        bf["ConstraintSide"]),
+            )
+            self.add_sb_abstract_path(benders_function, stage["state_path"])
+            benders_function.add_block("Block", block=Block().from_kwargs(
+                id=Attribute("id", str(t)),
+                filename=Attribute("filename", f"{stage['filename']}[0]")))
+
+            benders_block = Block().from_kwargs(
+                block_type="BendersBlock",
+                NumVar=Dimension("NumVar", bf["NumVar"]),
+            )
+            benders_block.add_block("BendersBFunction", block=benders_function)
+
+            name = f"StochasticBlock_{t}"
+            stage["transformation"].convert_to_stochastic_block(sddp_block,
+                                                                name)
+            sddp_block.blocks[name].add_block("Block", block=benders_block)
+
+        return master
+
 #############################################################################################
 ############################## Backup #######################################################
 #############################################################################################

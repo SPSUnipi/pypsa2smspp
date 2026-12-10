@@ -47,6 +47,10 @@ nominal_attrs = {
     "StorageUnit": "p_nom",
 }
 
+# The carriers of the StorageUnits written as HydroUnitBlocks, compared in
+# lower case; the other StorageUnits are BatteryUnitBlocks
+hydro_carriers = {"hydro", "phs"}
+
 # List of renewable carriers used to identify IntermittentUnitBlocks
 renewable_carriers = [
     "solar",

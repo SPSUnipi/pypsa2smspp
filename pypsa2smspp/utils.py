@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import re
 from pypsa2smspp import logger
+from pypsa2smspp.constants import hydro_carriers
 from pysmspp import Block
 from typing import Optional, Sequence, Union
 
@@ -975,7 +976,7 @@ def get_attr_name(
 
     # StorageUnit
     if component_type == "StorageUnit":
-        if c in {"hydro", "phs"}:
+        if c in hydro_carriers:
             return "HydroUnitBlock_parameters"
         return "BatteryUnitBlock_parameters"
 
