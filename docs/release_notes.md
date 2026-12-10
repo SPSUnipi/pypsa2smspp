@@ -56,6 +56,7 @@
 * Read back the solution of the investment stated outside the scenarios (`investment_outside`), an InvestmentBlock over a TSSB or an MSSB [PR #62](https://github.com/SPSUnipi/pypsa2smspp/pull/62)
 * Write the marginal cost of a Store or a StorageUnit as `Cost = -marginal_cost`, `Cost` being a price on the net injection: `abs(marginal_cost)` reversed it for a positive marginal cost [PR #62](https://github.com/SPSUnipi/pypsa2smspp/pull/62)
 * Charge a start-up once, whatever the weighting of the snapshot, as PyPSA does: it used to be multiplied by it, while PyPSA weights the cost of the energy and not the unit commitment terms
+* Update CI to install package using pip and prepare release v0.1.0 [PR #99](https://github.com/SPSUnipi/pypsa2smspp/pull/99)
 
 
 ## Release v0.0.5
