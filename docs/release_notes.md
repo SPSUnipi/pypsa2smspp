@@ -25,6 +25,7 @@
 
 ### Minor Changes and Bug Fixes
 
+* Fix zero-cost extendable assets with no finite maximum at 10 times the peak of the total demand instead of 1e9, which made the Lagrangian dual of a UCBlock with its balance rows relaxed badly conditioned; the optimum does not change [PR #98](https://github.com/SPSUnipi/pypsa2smspp/pull/98)
 * Support pandas 3 while retaining pandas 2 compatibility [PR #68](https://github.com/SPSUnipi/pypsa2smspp/pull/68)
 * Write a Store with no power limit and no converter, its power being bounded by its levels and by the Links around it, and the turbine of a StorageUnit with `ExactFlowToPower`, so that SMS++ solves the linear program of PyPSA [PR #70](https://github.com/SPSUnipi/pypsa2smspp/pull/70)
 * Write `MaxVolumetric` and `MinVolumetric` of a hydro unit as `[NumberReservoirs][TimeHorizon]`, the order of `HydroUnitBlock`; they were transposed, which SMS++ corrected only with a single reservoir [PR #71](https://github.com/SPSUnipi/pypsa2smspp/pull/71)

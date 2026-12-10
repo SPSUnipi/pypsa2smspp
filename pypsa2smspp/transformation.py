@@ -66,6 +66,7 @@ from pypsa2smspp.utils import (
     pollutant_budget_data,
     ucblock_variables,
     fold_fom_cost_into_capital_cost,
+    demand_scaled_capacity,
     preprocess_zero_capital_cost_extendable_generators,
     preprocess_zero_capital_cost_extendable_lines_links,
     get_bus_demand_matrix,
@@ -576,9 +577,13 @@ class Transformation:
         # extendable asset, hence so does everything below
         n = fold_fom_cost_into_capital_cost(n)
 
+        # the capacity of the assets with zero capital cost and no finite
+        # maximum, scaled to the demand [see demand_scaled_capacity()]
+        free_cap = demand_scaled_capacity(n)
+
         n, fixed_investment_generators = preprocess_zero_capital_cost_extendable_generators(
             n,
-            fixed_capacity=1e9,
+            fixed_capacity=free_cap,
             update_bounds=True,
             logger=logger,
             return_fixed_count=True,
@@ -607,7 +612,7 @@ class Transformation:
 
         n, fixed_investment_lines_links = preprocess_zero_capital_cost_extendable_lines_links(
             n,
-            fixed_capacity=1e9,
+            fixed_capacity=free_cap,
             update_bounds=True,
             logger=logger,
             return_fixed_count=True,
