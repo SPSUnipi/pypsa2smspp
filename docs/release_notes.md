@@ -8,7 +8,9 @@
 
 ### Minor Changes and Bug Fixes
 
-* 
+* Give the InvestmentBlock over a stochastic Block (`investment_outside`) the template `TSSBlock/TSSBSCfg-IB.txt` when `configfile` is "auto": `InvestmentBlock/BSPar.txt` gives no Solver to the stochastic Block, and `investmentblock_solver` stopped [PR #96](https://github.com/SPSUnipi/pypsa2smspp/pull/96)
+* Give the random inflows (`hydro_inflow`) to the StorageUnits written as HydroUnitBlocks only: with a battery among the StorageUnits the data mappings looked for a HydroUnitBlock it has not [PR #66](https://github.com/SPSUnipi/pypsa2smspp/pull/66)
+* Tell a hydro StorageUnit by its carrier in lower case everywhere: one of carrier `phs` was a HydroUnitBlock with a single generator in the UCBlock [PR #66](https://github.com/SPSUnipi/pypsa2smspp/pull/66)
 
 
 ## Release v0.1.0
@@ -26,8 +28,6 @@
 
 ### Minor Changes and Bug Fixes
 
-* Give the random inflows (`hydro_inflow`) to the StorageUnits written as HydroUnitBlocks only: with a battery among the StorageUnits the data mappings looked for a HydroUnitBlock it has not [PR #66](https://github.com/SPSUnipi/pypsa2smspp/pull/66)
-* Tell a hydro StorageUnit by its carrier in lower case everywhere: one of carrier `phs` was a HydroUnitBlock with a single generator in the UCBlock [PR #66](https://github.com/SPSUnipi/pypsa2smspp/pull/66)
 * Write a StorageUnit with no converter, PyPSA bounding its store and its dispatch each on its own: with no `ConverterMaxPower` the `BatteryUnitBlock` of an extendable one limited their sum to its power
 * Support pandas 3 while retaining pandas 2 compatibility [PR #68](https://github.com/SPSUnipi/pypsa2smspp/pull/68)
 * Write a Store with no power limit and no converter, its power being bounded by its levels and by the Links around it, and the turbine of a StorageUnit with `ExactFlowToPower`, so that SMS++ solves the linear program of PyPSA [PR #70](https://github.com/SPSUnipi/pypsa2smspp/pull/70)
