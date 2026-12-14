@@ -4,6 +4,20 @@
 
 ### New Features and Major Changes
 
+* 
+
+### Minor Changes and Bug Fixes
+
+* Give the InvestmentBlock over a stochastic Block (`investment_outside`) the template `TSSBlock/TSSBSCfg-IB.txt` when `configfile` is "auto": `InvestmentBlock/BSPar.txt` gives no Solver to the stochastic Block, and `investmentblock_solver` stopped [PR #96](https://github.com/SPSUnipi/pypsa2smspp/pull/96)
+* Give the random inflows (`hydro_inflow`) to the StorageUnits written as HydroUnitBlocks only: with a battery among the StorageUnits the data mappings looked for a HydroUnitBlock it has not [PR #66](https://github.com/SPSUnipi/pypsa2smspp/pull/66)
+* Tell a hydro StorageUnit by its carrier in lower case everywhere: one of carrier `phs` was a HydroUnitBlock with a single generator in the UCBlock [PR #66](https://github.com/SPSUnipi/pypsa2smspp/pull/66)
+* Fix zero-cost extendable assets with no finite maximum at 10 times the peak of the total demand instead of 1e9, which made the Lagrangian dual of a UCBlock with its balance rows relaxed badly conditioned; the optimum does not change [PR #98](https://github.com/SPSUnipi/pypsa2smspp/pull/98)
+
+
+## Release v0.1.0
+
+### New Features and Major Changes
+
 * Support snapshot_weightings != 1 [PR #47](https://github.com/SPSUnipi/pypsa2smspp/pull/47)
 * Emit a MultiStageStochasticBlock from a two-level scenario tree
 * State the investment once, outside the scenarios, in an InvestmentBlock wrapping the stochastic Block (`investment_outside`)
@@ -11,10 +25,11 @@
 * Write a modular extendable asset (`p_nom_mod`) of an IntermittentUnitBlock with an integer design, the number of its modules, also in an InvestmentBlock (`Integer`), which is then solved by the BundleSolver of `InvestmentBlock/BSPar-int.txt` [PR #62](https://github.com/SPSUnipi/pypsa2smspp/pull/62)
 * Translate the thermal generators of chosen carriers into NuclearUnitBlocks (`nuclear_units`, off by default), with rules read from `data/nuclear_rules.yaml` or from a file of the user [PR #59](https://github.com/SPSUnipi/pypsa2smspp/pull/59)
 * Write the hydro units inside a HydroSystemUnitBlock, with the empty future cost of their water, as the UCBlock of a stage of an SDDPBlock wants them (`hydro_system`, off by default) [PR #71](https://github.com/SPSUnipi/pypsa2smspp/pull/71)
+* Write an SDDPBlock (`stochastic_type: "sddp"`), whose stages are blocks of `snapshots_per_stage` snapshots, each a UCBlock in a file of its own with the hydro units in a HydroSystemUnitBlock, the volumes of their reservoirs being the state passed from a stage to the next; the scenarios of a stage are mapped as those of a TwoStageStochasticBlock, and the number of copies of each stage is written only when `sub_blocks_per_stage` asks for it, being otherwise left to `sddp_solver -n` [PR #66](https://github.com/SPSUnipi/pypsa2smspp/pull/66), [PR #95](https://github.com/SPSUnipi/pypsa2smspp/pull/95)
 
 ### Minor Changes and Bug Fixes
 
-* Fix zero-cost extendable assets with no finite maximum at 10 times the peak of the total demand instead of 1e9, which made the Lagrangian dual of a UCBlock with its balance rows relaxed badly conditioned; the optimum does not change [PR #98](https://github.com/SPSUnipi/pypsa2smspp/pull/98)
+* Write a StorageUnit with no converter, PyPSA bounding its store and its dispatch each on its own: with no `ConverterMaxPower` the `BatteryUnitBlock` of an extendable one limited their sum to its power
 * Support pandas 3 while retaining pandas 2 compatibility [PR #68](https://github.com/SPSUnipi/pypsa2smspp/pull/68)
 * Write a Store with no power limit and no converter, its power being bounded by its levels and by the Links around it, and the turbine of a StorageUnit with `ExactFlowToPower`, so that SMS++ solves the linear program of PyPSA [PR #70](https://github.com/SPSUnipi/pypsa2smspp/pull/70)
 * Write `MaxVolumetric` and `MinVolumetric` of a hydro unit as `[NumberReservoirs][TimeHorizon]`, the order of `HydroUnitBlock`; they were transposed, which SMS++ corrected only with a single reservoir [PR #71](https://github.com/SPSUnipi/pypsa2smspp/pull/71)
@@ -46,16 +61,17 @@
 * Read back the solution of the investment stated outside the scenarios (`investment_outside`), an InvestmentBlock over a TSSB or an MSSB [PR #62](https://github.com/SPSUnipi/pypsa2smspp/pull/62)
 * Write the marginal cost of a Store or a StorageUnit as `Cost = -marginal_cost`, `Cost` being a price on the net injection: `abs(marginal_cost)` reversed it for a positive marginal cost [PR #62](https://github.com/SPSUnipi/pypsa2smspp/pull/62)
 * Charge a start-up once, whatever the weighting of the snapshot, as PyPSA does: it used to be multiplied by it, while PyPSA weights the cost of the energy and not the unit commitment terms
+* Update CI to install package using pip and prepare release v0.1.0 [PR #99](https://github.com/SPSUnipi/pypsa2smspp/pull/99)
 
 
-## v0.0.5
+## Release v0.0.5
 
 ### New Features and Major Changes
 
 * Enable custom configfiles from local files [PR #46](https://github.com/SPSUnipi/pypsa2smspp/pull/46)
 
 
-## v0.0.4
+## Release v0.0.4
 
 ### New Features and Major Changes
 
@@ -69,7 +85,7 @@
 * Fix of efficiency in time-dependent links [PR #43](https://github.com/SPSUnipi/pypsa2smspp/pull/43)
 
 
-## v0.0.3
+## Release v0.0.3
 
 ### New Features and Major Changes
 
@@ -90,14 +106,14 @@
 * Support for networks with snapshot weightings != 1 [cd973f3](ce973f3dc480441c9154dd6a268740b8d9c1cc4e)
 
 
-## v0.0.2
+## Release v0.0.2
 
 ### Minor Changes and Bug Fixes
 
 * Include license file in the package distribution.
 
 
-## v0.0.1 (First Public Release)
+## Release v0.0.1 (First Public Release)
 
 ### New Features and Major Changes
 
