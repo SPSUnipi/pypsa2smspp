@@ -3724,6 +3724,20 @@ class Transformation:
 
         stochastic_block = self.build_tssb_stochastic_block(n)
 
+        # the flow bounds come from the inflow, which has a setter while they
+        # have none: they have to fit every scenario
+        if "hydro_inflow" in self.tssb_dss_offsets:
+            start = self.tssb_dss_offsets["hydro_inflow"]["start"]
+            T = int(self.dimensions["UCBlock"]["TimeHorizon"])
+            for index in self.tssb_parameter_unitblock_indices["hydro_inflow"]:
+                inflow = dss_data["scenarios"][:, start:start + T]
+                start += T
+                unit = next(u for u in self.unitblocks.values()
+                            if u["enumerate"] == f"UnitBlock_{index}")
+                flow = unit["variables"]["MaxFlow"]["value"]
+                flow[:, 0] = np.maximum(flow[:, 0], inflow.sum(axis=1).max())
+                flow[:, 2] = np.maximum(flow[:, 2], inflow.max(axis=0))
+
         self.tssb_data = {
             "enabled": True,
             "discrete_scenario_set": dss_data,
