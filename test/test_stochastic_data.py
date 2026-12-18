@@ -101,3 +101,17 @@ def test_thermal_cost_with_load_shedding():
 
     objective = float(transformation.result.objective_value)
     assert objective == pytest.approx(reference, rel=REL_TOL, abs=ABS_TOL)
+
+
+def test_undeclared_scenario_data_is_refused():
+    """
+    The data of the first scenario would be used for all of them: a cost that
+    changes over the scenarios and is not declared stops the translation.
+    """
+    n = _two_scenarios(_gas_and_solar([1.0, 1.0, 1.0, 1.0]))
+    n.loads_t.p_set.loc[:, ("high", "load")] *= 1.2
+    n.generators.loc[("high", "gas"), "marginal_cost"] = 120.0
+
+    transformation = _tssb("undeclared", ["demand"])
+    with pytest.raises(ValueError, match="differ between the scenarios"):
+        transformation.run(n, verbose=False)
