@@ -115,3 +115,31 @@ def test_undeclared_scenario_data_is_refused():
     transformation = _tssb("undeclared", ["demand"])
     with pytest.raises(ValueError, match="differ between the scenarios"):
         transformation.run(n, verbose=False)
+
+
+def test_hydro_flow_bounds_fit_every_scenario():
+    """
+    The bounds of the flows of a HydroUnitBlock come from the inflow: with the
+    dry scenario first they must still let the wet one spill.
+    """
+    n = pypsa.Network()
+    n.set_snapshots(range(4))
+    n.add("Bus", "bus")
+    n.add("Load", "load", bus="bus", p_set=[30.0, 30.0, 30.0, 30.0])
+    n.add("Generator", "solar", bus="bus", carrier="solar", p_nom_extendable=True,
+          capital_cost=30.0, p_max_pu=[0.0, 0.6, 0.9, 0.3])
+    n.add("Generator", "gas", bus="bus", carrier="gas", p_nom=100.0,
+          marginal_cost=50.0)
+    n.add("StorageUnit", "hydro", bus="bus", carrier="hydro", p_nom=20.0,
+          max_hours=4.0, inflow=[10.0, 10.0, 10.0, 10.0],
+          cyclic_state_of_charge=True)
+    n = _two_scenarios(n)
+    n.storage_units_t.inflow.loc[:, ("low", "hydro")] *= 0.3
+    n.storage_units_t.inflow.loc[:, ("high", "hydro")] *= 6.0
+    reference = _reference(n)
+
+    transformation = _tssb("hydro_flow_bounds", ["hydro_inflow"])
+    transformation.run(n, verbose=False)
+
+    objective = float(transformation.result.objective_value)
+    assert objective == pytest.approx(reference, rel=REL_TOL, abs=ABS_TOL)
