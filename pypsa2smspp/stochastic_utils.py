@@ -942,7 +942,7 @@ def evaluate_unitblock_parameter_timeseries(
                 source,
                 component=pypsa_component,
                 field=arg_name,
-                weights=weights,
+                weights=weights and arg_name == field,
             )
 
             arg_values = _drop_scenario_level_from_columns(arg_values)

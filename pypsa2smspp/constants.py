@@ -100,7 +100,7 @@ STOCHASTIC_PARAMETER_REGISTRY = {
         "smspp_parameter": "ActivePowerCost",
         "function_name": "IntermittentUnitBlock::set_active_power_cost",
         "target": "renewable_marginal_cost",
-        "weights": False,
+        "weights": True,
     },
 
     "thermal_stand_by_cost": {
@@ -112,7 +112,7 @@ STOCHASTIC_PARAMETER_REGISTRY = {
         "smspp_parameter": "ConstTerm",
         "function_name": "ThermalUnitBlock::set_const_term",
         "target": "thermal_stand_by_cost",
-        "weights": False,
+        "weights": True,
         "requires_enable_thermal_units": True,
     },
 
@@ -125,7 +125,7 @@ STOCHASTIC_PARAMETER_REGISTRY = {
         "smspp_parameter": "LinearTerm",
         "function_name": "ThermalUnitBlock::set_linear_term",
         "target": "thermal_marginal_cost",
-        "weights": False,
+        "weights": True,
         "requires_enable_thermal_units": True,
     },
 
@@ -138,7 +138,7 @@ STOCHASTIC_PARAMETER_REGISTRY = {
         "smspp_parameter": "QuadTerm",
         "function_name": "ThermalUnitBlock::set_quad_term",
         "target": "thermal_marginal_cost_quadratic",
-        "weights": False,
+        "weights": True,
         "requires_enable_thermal_units": True,
     },
 
