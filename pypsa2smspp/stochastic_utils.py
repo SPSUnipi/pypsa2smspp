@@ -728,7 +728,7 @@ def get_stochastic_parameter_asset_names(
 
         return get_physical_generators_excluding_carriers(
             n=n,
-            carriers=intermittent,
+            carriers=list(intermittent) + ["slack", "load_shedding", "load shedding", "load"],
         )
 
     if asset_filter == "storage_units":
