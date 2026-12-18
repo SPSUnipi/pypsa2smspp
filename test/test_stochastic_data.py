@@ -81,3 +81,23 @@ def test_scenario_cost_is_weighted(parameter, thermal):
     objective = float(transformation.result.objective_value)
     assert math.isfinite(objective)
     assert objective == pytest.approx(reference, rel=REL_TOL, abs=ABS_TOL)
+
+
+def test_thermal_cost_with_load_shedding():
+    """
+    The load shedding is a SlackUnitBlock, not a ThermalUnitBlock: a thermal
+    cost that changes over the scenarios is translated with it in the network.
+    """
+    n = _gas_and_solar([1.0, 1.0, 1.0, 1.0])
+    n.add("Generator", "load shedding", bus="bus", carrier="load",
+          p_nom=1000.0, marginal_cost=10000.0)
+    n = _two_scenarios(n)
+    n.generators.loc[("high", "gas"), "marginal_cost"] = 120.0
+    reference = _reference(n)
+
+    transformation = _tssb("thermal_cost_load_shedding",
+                           ["thermal_marginal_cost"], True)
+    transformation.run(n, verbose=False)
+
+    objective = float(transformation.result.objective_value)
+    assert objective == pytest.approx(reference, rel=REL_TOL, abs=ABS_TOL)
