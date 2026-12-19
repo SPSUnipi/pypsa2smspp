@@ -373,7 +373,8 @@ def has_time_dependent_link_data(n):
 # the types of GlobalConstraint that bound the dispatch, hence the ones a
 # pollutant budget can hold; a constraint of any other type, a limit on the
 # capacities above all, is left out of the model with a warning
-POLLUTANT_BUDGET_TYPES = ( "primary_energy" , "operational_limit" )
+POLLUTANT_BUDGET_TYPES = ( "primary_energy" , "operational_limit" ,
+                           "co2_atmosphere" )
 
 
 def pollutant_budget_data(n, generator_owner, storage_owner):
@@ -392,15 +393,19 @@ def pollutant_budget_data(n, generator_owner, storage_owner):
     carrier has the attribute and whose level is not cyclic, l_s,T being the
     level at the last snapshot and l_s,-1 the initial one; an operational
     limit on the carrier c is the same with the factor of a generator of that
-    carrier equal to 1 and the others left out. The UCBlock constraint of zone
-    B of pollutant p is
+    carrier equal to 1 and the others left out. A limit of type co2_atmosphere
+    is not written by PyPSA but by PyPSA-Eur (add_co2_atmosphere_constraint):
+    it bounds sum_s l_s,T, the sum being on the stores whose level is not
+    cyclic and whose bus has a carrier with the attribute. The UCBlock
+    constraint of zone B of pollutant p is
 
         O^mn_B,p <= sum_t sum_g rho_t,p,g p_g,t + sum_t sum_s sigma_t,p,s v_s,t
                  <= O_B,p
 
     hence rho_t,p,g = w_t e_c(g) / eta_g,t, sigma_T,p,s = - e_c(s) (zero at
     the other times), and O_B,p and O^mn_B,p are C - sum_s e_c(s) l_s,-1 on
-    the sides the sense bounds (+inf and -inf on the others). Each constraint
+    the sides the sense bounds (+inf and -inf on the others); for a limit on
+    the atmosphere sigma_T,p,s = 1 and the bounds are C. Each constraint
     becomes a pollutant with a single zone spanning all the nodes.
 
     Parameters
@@ -445,6 +450,32 @@ def pollutant_budget_data(n, generator_owner, storage_owner):
                 f"GlobalConstraint {name} is not translated into a pollutant "
                 f"budget: its type, {glc.type}, does not bound the dispatch."
             )
+            continue
+
+        if glc.type == "co2_atmosphere":
+            emitting = n.carriers.index[n.carriers[glc.carrier_attribute] != 0]
+            stores = n.stores.index[
+                n.stores.bus.map(n.buses.carrier).isin(emitting)
+                & ~n.stores.e_cyclic.astype(bool)]
+            if stores.empty:
+                continue
+            missing = next((store for store in stores
+                            if ("stores", store) not in storage_position), None)
+            if missing is not None:
+                logger.warning(
+                    f"GlobalConstraint {name} is not translated into a "
+                    f"pollutant budget: {missing} is not a unit of the UCBlock."
+                )
+                continue
+            storage_rho_p = np.zeros((T, len(storage_owner)))
+            for store in stores:
+                storage_rho_p[T - 1, storage_position[("stores", store)]] = 1.0
+            names.append(name)
+            budget.append(np.inf if glc.sense == ">=" else float(glc.constant))
+            min_budget.append(-np.inf if glc.sense == "<="
+                              else float(glc.constant))
+            rho.append(np.zeros((T, len(generator_owner))))
+            storage_rho.append(storage_rho_p)
             continue
 
         # the factor of each carrier: the attribute itself for a primary
