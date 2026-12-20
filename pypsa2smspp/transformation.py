@@ -53,6 +53,7 @@ from pypsa2smspp.utils import (
     link_ports,
     forbid_unreachable_switches,
     free_initial_ramp,
+    drop_slack_ramps,
     fix_commitment_on,
     determine_size_type,
     merge_lines_and_links,
@@ -1407,6 +1408,9 @@ class Transformation:
             if "p_init" not in components_df or \
                     components_df["p_init"].isna().all():
                 free_initial_ramp(converted_dict, len(n.snapshots))
+                # the rules of a NuclearUnitBlock are made of its ramps
+                if attr_name == "ThermalUnitBlock_parameters":
+                    drop_slack_ramps(converted_dict)
             # a generator that PyPSA does not commit is on at every snapshot
             if not bool(components_df["committable"].iloc[0]):
                 fix_commitment_on(converted_dict, len(n.snapshots))

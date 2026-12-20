@@ -12,6 +12,7 @@
 * Give the random inflows (`hydro_inflow`) to the StorageUnits written as HydroUnitBlocks only: with a battery among the StorageUnits the data mappings looked for a HydroUnitBlock it has not [PR #66](https://github.com/SPSUnipi/pypsa2smspp/pull/66)
 * Tell a hydro StorageUnit by its carrier in lower case everywhere: one of carrier `phs` was a HydroUnitBlock with a single generator in the UCBlock [PR #66](https://github.com/SPSUnipi/pypsa2smspp/pull/66)
 * Fix zero-cost extendable assets with no finite maximum at 10 times the peak of the total demand instead of 1e9, which made the Lagrangian dual of a UCBlock with its balance rows relaxed badly conditioned; the optimum does not change [PR #98](https://github.com/SPSUnipi/pypsa2smspp/pull/98)
+* Leave out of a ThermalUnitBlock the ramp limits that cannot bind, i.e., those not below the widest change of the output of a unit that stays on, when the network gives no `p_init`: the block has no ramp rows and the optimum does not change
 
 
 ## Release v0.1.0

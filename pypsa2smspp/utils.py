@@ -2669,6 +2669,29 @@ def free_initial_ramp(thermal_variables, time_horizon):
         thermal_variables["InitialPower"]["value"] = float(max_power[0])
 
 
+def drop_slack_ramps(thermal_variables):
+    """
+    Drops the ramp limits that cannot bind.
+
+    The output of a unit that stays on changes by at most its largest maximum
+    power minus its smallest minimum power, and the rows of the maximum power
+    of a ThermalUnitBlock already hold the start-up and the shut-down limits.
+    A ramp limit that is never below that change is implied by those rows, and
+    a ThermalUnitBlock without it has no ramp row. This needs the first
+    instant to be free [see free_initial_ramp()].
+
+    Parameters
+    ----------
+    thermal_variables : dict
+        The converted ThermalUnitBlock variables of the unit, modified in place.
+    """
+    swing = (np.max(thermal_variables["MaxPower"]["value"])
+             - np.min(thermal_variables["MinPower"]["value"]))
+    for name in ("DeltaRampUp", "DeltaRampDown"):
+        if np.min(thermal_variables[name]["value"]) >= swing:
+            del thermal_variables[name]
+
+
 def nuclear_rule_variables(rules, thermal_variables, snapshot_hours):
     """
     Computes the variables that turn a ThermalUnitBlock into a NuclearUnitBlock.
