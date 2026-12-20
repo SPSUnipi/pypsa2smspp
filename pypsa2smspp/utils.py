@@ -2528,6 +2528,32 @@ def get_block_name(attr_name, index, components_df):
         return f"{attr_name.split('_')[0]}_{index}"
     
     
+def thermal_feature_generators(n):
+    """
+    The generators that need a ThermalUnitBlock.
+
+    They are those that PyPSA commits and those with a quadratic cost or a
+    ramp limit, in any scenario. Any other generator produces between its
+    minimum and its maximum power at a linear cost, which is what an
+    IntermittentUnitBlock states.
+
+    Returns
+    -------
+    set
+        Their names.
+    """
+    static = n.generators
+    thermal = set(static.index.get_level_values(-1)[
+        static["committable"].astype(bool)])
+    for attr in ("marginal_cost_quadratic", "ramp_limit_up",
+                 "ramp_limit_down"):
+        dense = n.get_switchable_as_dense("Generator", attr)
+        used = (dense != 0).any() if attr == "marginal_cost_quadratic" \
+            else dense.notna().any()
+        thermal.update(dense.columns.get_level_values(-1)[used])
+    return thermal
+
+
 def forbid_unreachable_switches(thermal_variables, time_horizon):
     """
     Translates the start-up and shut-down limits below the minimum power.

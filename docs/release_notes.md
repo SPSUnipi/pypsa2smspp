@@ -4,7 +4,7 @@
 
 ### New Features and Major Changes
 
-* 
+* Write a generator of a thermal carrier that has no commitment, quadratic cost or ramp limit as an IntermittentUnitBlock, with `enable_thermal_units` too: the UCBlock has fewer commitment variables and the optimum does not change. Such a generator may be extendable in the UCBlock, modular (`p_nom_mod`) or bounded in energy (`e_sum_min`, `e_sum_max`)
 
 ### Minor Changes and Bug Fixes
 
