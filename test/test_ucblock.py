@@ -354,5 +354,61 @@ def test_hydro_carrier_in_lower_case():
         == 4
 
 
+def test_thermal_unit_block_only_where_needed():
+    """
+    With the thermal units enabled, a generator of a thermal carrier is a
+    ThermalUnitBlock if PyPSA commits it or it has a ramp limit, as the coal
+    and the oil plant, and else an IntermittentUnitBlock, as the gas plant,
+    which can then have a bound on its energy. A ramp limit that cannot bind
+    is not written, the committable plant alone pays a stand-by cost, and
+    the optimum is the one of PyPSA.
+    """
+    import pypsa
+
+    n = pypsa.Network()
+    n.set_snapshots(range(12))
+    n.add("Bus", "bus")
+    n.add("Load", "load", bus="bus",
+          p_set=[60, 55, 50, 70, 95, 120, 110, 80, 60, 100, 130, 75])
+    n.add("Generator", "wind", bus="bus", carrier="onwind", p_nom=60.0,
+          p_max_pu=[.9, .8, .2, .1, .5, .3, .0, .7, .9, .2, .1, .6])
+    n.add("Generator", "gas", bus="bus", carrier="gas", p_nom=90.0,
+          marginal_cost=50.0, e_sum_max=300.0)
+    n.add("Generator", "oil", bus="bus", carrier="oil", p_nom=40.0,
+          marginal_cost=80.0, stand_by_cost=70.0, ramp_limit_up=0.3,
+          ramp_limit_down=1.0)
+    n.add("Generator", "coal", bus="bus", carrier="coal", p_nom=80.0,
+          marginal_cost=30.0, committable=True, p_min_pu=0.4,
+          start_up_cost=900.0, stand_by_cost=20.0, min_up_time=2,
+          ramp_limit_up=0.7, ramp_limit_down=0.6)
+    n.add("Generator", "shedding", bus="bus", carrier="load", p_nom=1e4,
+          marginal_cost=3000.0)
+    reference = n.copy()
+    reference.optimize(solver_name="highs", include_objective_constant=True)
+
+    transformation = Transformation(
+        capacity_expansion_ucblock=True,
+        enable_thermal_units=True,
+        workdir=OUT_TEST,
+        name="thermal_unit_blocks",
+        overwrite=True,
+        fp_temp="smspp_{name}_temp.nc",
+        fp_log="smspp_{name}_log.txt",
+        fp_solution="smspp_{name}_solution.nc",
+        configfile="auto",
+    )
+    transformation.run(n, verbose=False)
+
+    units = {unit["name"]: unit for unit in transformation.unitblocks.values()}
+    assert [units[name]["block"] for name in ("gas", "oil", "coal")] == [
+        "IntermittentUnitBlock", "ThermalUnitBlock", "ThermalUnitBlock"]
+    assert [[ramp in units[name]["variables"]
+             for ramp in ("DeltaRampUp", "DeltaRampDown")]
+            for name in ("oil", "coal")] == [[True, False], [False, False]]
+    assert float(transformation.result.objective_value) == pytest.approx(
+        float(reference.objective + reference.objective_constant),
+        rel=REL_TOL, abs=ABS_TOL)
+
+
 if __name__ == "__main__":
     run_ucblock(test_cases["xlsx_paths"][13])
