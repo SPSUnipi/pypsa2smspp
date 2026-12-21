@@ -2528,6 +2528,32 @@ def get_block_name(attr_name, index, components_df):
         return f"{attr_name.split('_')[0]}_{index}"
     
     
+def thermal_feature_generators(n):
+    """
+    The generators that need a ThermalUnitBlock.
+
+    They are those that PyPSA commits and those with a quadratic cost or a
+    ramp limit, in any scenario. Any other generator produces between its
+    minimum and its maximum power at a linear cost, which is what an
+    IntermittentUnitBlock states.
+
+    Returns
+    -------
+    set
+        Their names.
+    """
+    static = n.generators
+    thermal = set(static.index.get_level_values(-1)[
+        static["committable"].astype(bool)])
+    for attr in ("marginal_cost_quadratic", "ramp_limit_up",
+                 "ramp_limit_down"):
+        dense = n.get_switchable_as_dense("Generator", attr)
+        used = (dense != 0).any() if attr == "marginal_cost_quadratic" \
+            else dense.notna().any()
+        thermal.update(dense.columns.get_level_values(-1)[used])
+    return thermal
+
+
 def forbid_unreachable_switches(thermal_variables, time_horizon):
     """
     Translates the start-up and shut-down limits below the minimum power.
@@ -2641,6 +2667,29 @@ def free_initial_ramp(thermal_variables, time_horizon):
 
     if "InitialPower" in thermal_variables:
         thermal_variables["InitialPower"]["value"] = float(max_power[0])
+
+
+def drop_slack_ramps(thermal_variables):
+    """
+    Drops the ramp limits that cannot bind.
+
+    The output of a unit that stays on changes by at most its largest maximum
+    power minus its smallest minimum power, and the rows of the maximum power
+    of a ThermalUnitBlock already hold the start-up and the shut-down limits.
+    A ramp limit that is never below that change is implied by those rows, and
+    a ThermalUnitBlock without it has no ramp row. This needs the first
+    instant to be free [see free_initial_ramp()].
+
+    Parameters
+    ----------
+    thermal_variables : dict
+        The converted ThermalUnitBlock variables of the unit, modified in place.
+    """
+    swing = (np.max(thermal_variables["MaxPower"]["value"])
+             - np.min(thermal_variables["MinPower"]["value"]))
+    for name in ("DeltaRampUp", "DeltaRampDown"):
+        if np.min(thermal_variables[name]["value"]) >= swing:
+            del thermal_variables[name]
 
 
 def nuclear_rule_variables(rules, thermal_variables, snapshot_hours):
