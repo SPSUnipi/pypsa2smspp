@@ -195,13 +195,42 @@ def test_ucblock_hydro_system(test_case_xlsx):
     polyhedral = hsub.blocks["PolyhedralFunctionBlock"]
     assert polyhedral.dimensions["PolyFunction_NumVar"].value == len(hydro)
 
-    # the hydro units have their solution, the one of the HydroUnitBlocks in
-    # the UCBlock
+    # the hydro units have their solution, which follows the balance of their
+    # reservoir; hour by hour it need not be the one of the HydroUnitBlocks in
+    # the UCBlock, since free water moves between hours of the same price
+    # with the same optimum, but the water over the horizon is the same
     for attr in ("p_dispatch", "p_store", "state_of_charge"):
         assert not n.storage_units_t[attr][hydro].isna().any().any()
-        np.testing.assert_allclose(n.storage_units_t[attr][hydro],
-                                   n_plain.storage_units_t[attr][hydro],
+    for attr in ("p_dispatch", "p_store"):
+        np.testing.assert_allclose(n.storage_units_t[attr][hydro].sum(),
+                                   n_plain.storage_units_t[attr][hydro].sum(),
                                    rtol=REL_TOL, atol=ABS_TOL)
+    assert_reservoir_balance(n, hydro)
+
+
+def assert_reservoir_balance(n, units):
+    """
+    The state of charge of the StorageUnits units of n follows, snapshot by
+    snapshot, the balance that PyPSA writes for it from p_store, p_dispatch,
+    inflow and spill.
+    """
+    su = n.storage_units.loc[units]
+    flows = n.storage_units_t
+    weight = n.snapshot_weightings.stores.to_numpy()[:, None]
+    soc = flows.state_of_charge[units]
+    previous = np.array(soc.shift(1))
+    previous[0] = np.where(su.cyclic_state_of_charge, soc.to_numpy()[-1],
+                           su.state_of_charge_initial)
+    inflow = n.get_switchable_as_dense("StorageUnit", "inflow")[units]
+    spill = flows.spill.reindex(columns=units, fill_value=0.0)
+    balance = (previous * (1 - su.standing_loss.to_numpy()) ** weight
+               + weight * (su.efficiency_store.to_numpy()
+                           * flows.p_store[units].to_numpy()
+                           - flows.p_dispatch[units].to_numpy()
+                           / su.efficiency_dispatch.to_numpy()
+                           + inflow.to_numpy() - spill.to_numpy()))
+    np.testing.assert_allclose(soc.to_numpy(), balance,
+                               rtol=REL_TOL, atol=ABS_TOL)
 
 
 def storage_unit_network():
