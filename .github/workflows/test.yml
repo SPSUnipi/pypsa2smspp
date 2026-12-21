@@ -58,7 +58,7 @@ jobs:
       run: |
         conda install --override-channels -c conda-forge \
           "python=${{ matrix.python-version }}" "pandas=${{ matrix.pandas-version }}.*" \
-          "smspp-project>=0.8.0"
+          "smspp-project>=0.8.0" "highs=1.15.1"
 
     - name: Install pySMSpp main and pypsa2smspp
       run: |
