@@ -638,9 +638,9 @@ def test_investment_outside_with_a_conversion_unit(stochastic_type,
     over the TSSB or the MSSB, with a committable CHP, a ConversionUnitBlock,
     in every leaf. PyPSA does not build the model of a stochastic network
     with a committable component, hence there is no flat optimum: the
-    objective is checked against the value of the design it comes with, the
-    leaves being solved by PyPSA one by one at that design, and against the
-    wait-and-see value, a lower bound. The InvestmentFunction solves the
+    objective is bounded above by the value of the design it comes with, the
+    leaves being solved by PyPSA one by one at that design, and below by the
+    wait-and-see value. The InvestmentFunction solves the
     continuous relaxation of the UCBlock (intRelaxIntVars in
     InvestmentBlock/BSCfg.txt of pySMSpp), and so the commitment is relaxed
     in PyPSA too.
@@ -707,6 +707,9 @@ def test_investment_outside_with_a_conversion_unit(stochastic_type,
 
     at_design = _leaves_objective(reference, float(solar.values[0]))
 
-    # the configuration asks the bundle for a relative accuracy of 1e-6
-    assert obtained == pytest.approx(at_design, rel=1e-5)
+    # the value at any design is at least the optimum: the design read back
+    # is not asked to be the optimal one, since the investmentblock_solver of
+    # SMS++ 0.8.0 writes in the solution file the last design it evaluated.
+    # The configuration asks the bundle for a relative accuracy of 1e-6
+    assert obtained <= at_design * (1 + 1e-5)
     assert obtained >= wait_and_see * (1 - 1e-5)

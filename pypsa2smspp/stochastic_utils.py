@@ -728,7 +728,7 @@ def get_stochastic_parameter_asset_names(
 
         return get_physical_generators_excluding_carriers(
             n=n,
-            carriers=intermittent,
+            carriers=list(intermittent) + ["slack", "load_shedding", "load shedding", "load"],
         )
 
     if asset_filter == "storage_units":
@@ -942,7 +942,7 @@ def evaluate_unitblock_parameter_timeseries(
                 source,
                 component=pypsa_component,
                 field=arg_name,
-                weights=weights,
+                weights=weights and arg_name == field,
             )
 
             arg_values = _drop_scenario_level_from_columns(arg_values)
@@ -1677,3 +1677,43 @@ def collect_unitblock_indices_by_names_and_type(
         unitblock_indices.append(unitblock_index)
 
     return unitblock_indices
+
+
+def undeclared_scenario_data(n, declared):
+    """
+    The input data that differ between the scenarios of n and that no declared
+    stochastic parameter writes, as a list of (component, attribute, names);
+    declared maps (component, attribute) to the names it covers, None if all.
+    """
+    scenarios = get_scenario_names(n)
+    found = []
+    for c in n.components:
+        if c.static.empty or not isinstance(c.static.index, pd.MultiIndex):
+            continue
+        inputs = c.defaults.index[
+            c.defaults["status"].str.startswith("Input")]
+        first = c.static.loc[scenarios[0]]
+        for attr in inputs:
+            differ = pd.Index([])
+            series = c.dynamic.get(attr) if attr in c.dynamic else None
+            if series is not None and not series.empty:
+                dense = (n.get_switchable_as_dense(c.name, attr)
+                         if attr in c.static else series)
+                base = dense[scenarios[0]]
+                for s in scenarios[1:]:
+                    other = dense[s].reindex(columns=base.columns)
+                    same = ((base.to_numpy() == other.to_numpy())
+                            | (base.isna() & other.isna()).to_numpy()).all(axis=0)
+                    differ = differ.union(base.columns[~same])
+            elif attr in c.static:
+                for s in scenarios[1:]:
+                    other = c.static.loc[s, attr].reindex(first.index)
+                    same = (first[attr] == other) | (first[attr].isna() & other.isna())
+                    differ = differ.union(first.index[~same])
+            covered = declared.get((c.name, attr), ())
+            if covered is None:
+                continue
+            differ = differ.difference(covered)
+            if len(differ):
+                found.append((c.name, attr, list(differ)))
+    return found

@@ -109,6 +109,7 @@ from pypsa2smspp.stochastic_utils import (
     build_stochastic_mapping_single_unit,
     build_tssb_stochastic_block_data,
     get_stochastic_parameter_asset_names,
+    undeclared_scenario_data,
     collect_unitblock_indices_by_names_and_type,
     get_scenario_probabilities,
     get_physical_storage_units,
@@ -3656,6 +3657,27 @@ class Transformation:
                             f"Stochastic parameter {parameter!r} requires "
                             "enable_thermal_units=True."
                         )
+
+            declared = {}
+            for parameter in stochastic_parameters:
+                spec = STOCHASTIC_PARAMETER_REGISTRY[parameter]
+                if parameter == "demand":
+                    declared[("Load", "p_set")] = None
+                    continue
+                key = (spec["pypsa_component"], spec["field"])
+                declared[key] = declared.get(key, []) + list(
+                    get_stochastic_parameter_asset_names(
+                        n, parameter=parameter, spec=spec,
+                        intermittent_carriers=self.intermittent_carriers,
+                        default_intermittent_carriers=renewable_carriers,
+                        enable_thermal_units=self.enable_thermal_units))
+            undeclared = undeclared_scenario_data(n, declared)
+            if undeclared:
+                raise ValueError(
+                    "These data differ between the scenarios and no declared "
+                    "stochastic parameter writes them, so the first scenario "
+                    "would be used for all: " + "; ".join(
+                        f"{c}.{a} of {names[:5]}" for c, a, names in undeclared))
     
         return True
 
@@ -3711,6 +3733,20 @@ class Transformation:
             sap_root = None
 
         stochastic_block = self.build_tssb_stochastic_block(n)
+
+        # the flow bounds come from the inflow, which has a setter while they
+        # have none: they have to fit every scenario
+        if "hydro_inflow" in self.tssb_dss_offsets:
+            start = self.tssb_dss_offsets["hydro_inflow"]["start"]
+            T = int(self.dimensions["UCBlock"]["TimeHorizon"])
+            for index in self.tssb_parameter_unitblock_indices["hydro_inflow"]:
+                inflow = dss_data["scenarios"][:, start:start + T]
+                start += T
+                unit = next(u for u in self.unitblocks.values()
+                            if u["enumerate"] == f"UnitBlock_{index}")
+                flow = unit["variables"]["MaxFlow"]["value"]
+                flow[:, 0] = np.maximum(flow[:, 0], inflow.sum(axis=1).max())
+                flow[:, 2] = np.maximum(flow[:, 2], inflow.max(axis=0))
 
         self.tssb_data = {
             "enabled": True,
