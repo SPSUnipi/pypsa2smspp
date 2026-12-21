@@ -223,6 +223,9 @@ class TransformationConfig:
         self.ThermalUnitBlock_inverse = {
             "p_nom": lambda designvariable: designvariable,
             "p": lambda activepower, designvariable, extendable: activepower * designvariable if extendable else activepower,
+            "status": lambda commitment: commitment,
+            "start_up": lambda commitment, up_time_before: np.clip(np.diff(np.ravel(commitment), prepend=float(np.ravel(up_time_before)[0] > 0)), 0, None),
+            "shut_down": lambda commitment, up_time_before: np.clip(-np.diff(np.ravel(commitment), prepend=float(np.ravel(up_time_before)[0] > 0)), 0, None),
             }
         
         self.NuclearUnitBlock_inverse = self.ThermalUnitBlock_inverse

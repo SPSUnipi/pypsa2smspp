@@ -3552,6 +3552,16 @@ class Transformation:
             capacity_expansion_ucblock=self.capacity_expansion_ucblock,
             stochastic_parameters=self.stochastic_parameters,
         )
+
+        # a committable generator written without a ThermalUnitBlock loses
+        # its commitment: it could no longer be turned off
+        gens = n.generators
+        slack = ["slack", "load", "load shedding", "load_shedding"]
+        if not self.enable_thermal_units and "committable" in gens and (
+                gens["committable"].astype(bool)
+                & ~gens["carrier"].astype(str).str.lower().isin(slack)).any():
+            raise ValueError(
+                "committable generators need enable_thermal_units=True")
     
         # ---- Minimal stochastic consistency checks ----
         if self.problem_structure["is_stochastic"]:
