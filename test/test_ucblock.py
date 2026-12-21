@@ -354,5 +354,67 @@ def test_hydro_carrier_in_lower_case():
         == 4
 
 
+def co2_atmosphere_network():
+    """
+    One bus with a load of 100 over 24 hours, met by wind and by a gas plant
+    that emits into the atmosphere, under the CO2 limit of PyPSA-Eur: a
+    GlobalConstraint of type co2_atmosphere of 100 t.
+    """
+    import pandas as pd
+    import pypsa
+
+    n = pypsa.Network()
+    n.set_snapshots(pd.RangeIndex(24))
+    n.add("Carrier", "co2", co2_emissions=-1.0)
+    n.add("Bus", "bus")
+    n.add("Bus", "gas")
+    n.add("Bus", "co2 atmosphere", carrier="co2")
+    n.add("Load", "load", bus="bus", p_set=100.0)
+    n.add("Generator", "gas supply", bus="gas", p_nom=1000.0,
+          marginal_cost=20.0)
+    n.add("Generator", "wind", bus="bus", p_nom_extendable=True,
+          capital_cost=2000.0, p_max_pu=0.5)
+    n.add("Link", "ocgt", bus0="gas", bus1="bus", bus2="co2 atmosphere",
+          p_nom=1000.0, efficiency=0.4, efficiency2=0.2)
+    n.add("Store", "co2 atmosphere", bus="co2 atmosphere", carrier="co2",
+          e_nom=1e6)
+    n.add("GlobalConstraint", "CO2Limit", type="co2_atmosphere",
+          carrier_attribute="co2_emissions", sense="<=", constant=100.0)
+    return n
+
+
+def add_co2_atmosphere_constraint(n, snapshots):
+    """
+    The constraint that PyPSA-Eur writes for the limit (its
+    add_co2_atmosphere_constraint): the CO2 in the atmosphere at the last
+    snapshot is at most 100 t.
+    """
+    n.model.add_constraints(
+        n.model["Store-e"].loc[snapshots[-1], "co2 atmosphere"] <= 100.0)
+
+
+def test_co2_atmosphere_limit():
+    """
+    SMS++ has the optimum of PyPSA under the CO2 limit, which binds.
+    """
+    network = co2_atmosphere_network()
+    network.optimize(solver_name="highs", include_objective_constant=True,
+                     extra_functionality=add_co2_atmosphere_constraint)
+    assert network.stores_t.e["co2 atmosphere"].iloc[-1] == pytest.approx(100.0)
+
+    transformation = Transformation(
+        capacity_expansion_ucblock=True,
+        workdir=OUT_TEST,
+        name="co2_atmosphere_limit",
+        overwrite=True,
+        fp_temp="smspp_{name}_temp.nc",
+        configfile="auto",
+    )
+    transformation.run(co2_atmosphere_network(), verbose=False)
+
+    assert float(transformation.result.objective_value) == pytest.approx(
+        network.objective, rel=REL_TOL, abs=ABS_TOL)
+
+
 if __name__ == "__main__":
     run_ucblock(test_cases["xlsx_paths"][13])
