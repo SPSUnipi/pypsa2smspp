@@ -52,7 +52,8 @@ class TransformationConfig:
             "Availability": 1,
             "QuadTerm": lambda marginal_cost_quadratic: marginal_cost_quadratic,
             "LinearTerm": lambda marginal_cost: marginal_cost,
-            "ConstTerm": lambda stand_by_cost, p_nom, p_nom_extendable: stand_by_cost.where(~p_nom_extendable, stand_by_cost / p_nom.where(p_nom != 0, 1.0)),
+            # PyPSA charges the stand-by cost to committable generators only
+            "ConstTerm": lambda stand_by_cost, p_nom, p_nom_extendable, committable: stand_by_cost.where(~p_nom_extendable, stand_by_cost / p_nom.where(p_nom != 0, 1.0)).where(committable, 0.0),
             "StartUpCost": lambda start_up_cost, p_nom, p_nom_extendable: start_up_cost.where(~p_nom_extendable, start_up_cost / p_nom.where(p_nom != 0, 1.0)),
             "ShutDownCost": lambda shut_down_cost, p_nom, p_nom_extendable: shut_down_cost.where(~p_nom_extendable, shut_down_cost / p_nom.where(p_nom != 0, 1.0)),
             "InitialPower": lambda p_nom, p_init, up_time_before, p_nom_extendable: (p_nom if p_init is None else p_init.fillna(p_nom)).where(~p_nom_extendable, 1.0) if up_time_before.values[0] > 0 else 0,

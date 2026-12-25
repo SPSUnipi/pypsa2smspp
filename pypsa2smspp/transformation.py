@@ -40,6 +40,7 @@ from pypsa2smspp.utils import (
     hydro_system_unit_solutions,
     hydro_system_mapping_paths,
     get_attr_name,
+    thermal_feature_generators,
     process_dcnetworkblock,
     get_block_name,
     parse_unitblock_parameters,
@@ -52,6 +53,7 @@ from pypsa2smspp.utils import (
     link_ports,
     forbid_unreachable_switches,
     free_initial_ramp,
+    drop_slack_ramps,
     fix_commitment_on,
     determine_size_type,
     merge_lines_and_links,
@@ -220,6 +222,8 @@ class Transformation:
 
             When enabled, the intermittent/thermal split is determined by `intermittent_carriers`
             (user override) or by the library default intermittent set (typically `renewable_carriers`).
+            A generator of a thermal carrier with no commitment, quadratic cost or ramp limit
+            is an IntermittentUnitBlock all the same, having nothing that needs a ThermalUnitBlock.
 
         intermittent_carriers : str | Sequence[str], optional
             Defines which generator carriers are treated as intermittent when
@@ -491,6 +495,66 @@ class Transformation:
         n.stores['max_hours'] = self.config.max_hours_stores
         n.storage_units['snapshots_weighting'] = n.snapshot_weightings['stores'].iloc[0]
         n.stores['snapshots_weighting'] = n.snapshot_weightings['stores'].iloc[0]
+
+    def _unit_attr_name(self, component_type, name, carrier=None):
+        """
+        The parameters of the UnitBlock of a component [see get_attr_name()].
+
+        A generator of a thermal carrier is an IntermittentUnitBlock when it
+        has no commitment, quadratic cost or ramp limit
+        [see thermal_feature_generators()].
+        """
+        attr_name = get_attr_name(
+            component_type,
+            carrier,
+            enable_thermal_units=self.enable_thermal_units,
+            intermittent_carriers=self.intermittent_carriers,
+            default_intermittent=renewable_carriers,
+            nuclear_carriers=list(self.nuclear_units),
+        )
+        if (attr_name == "ThermalUnitBlock_parameters"
+                and name not in self._thermal_features):
+            return "IntermittentUnitBlock_parameters"
+        return attr_name
+
+    def _stochastic_assets(self, n):
+        """
+        The assets that each stochastic parameter writes, None for the demand.
+
+        A parameter names its generators by carrier and writes them through
+        their UnitBlocks: the generators of thermal_marginal_cost that are
+        IntermittentUnitBlocks [see _unit_attr_name()] are written with those
+        of renewable_marginal_cost, and have no other thermal datum to write.
+        A parameter that is left with no asset is not there.
+        """
+        assets = {}
+        for parameter in self.problem_structure.get("stochastic_parameters", []):
+            spec = STOCHASTIC_PARAMETER_REGISTRY[parameter]
+            assets[parameter] = None if "asset_filter" not in spec else list(
+                get_stochastic_parameter_asset_names(
+                    n, parameter=parameter, spec=spec,
+                    intermittent_carriers=self.intermittent_carriers,
+                    default_intermittent_carriers=renewable_carriers,
+                    enable_thermal_units=self.enable_thermal_units))
+
+        carriers = n.generators["carrier"].groupby(level=-1).first()
+
+        def intermittent(name):
+            return self._unit_attr_name("Generator", name, carriers[name]) \
+                == "IntermittentUnitBlock_parameters"
+
+        moved = [name for name in assets.get("thermal_marginal_cost", [])
+                 if intermittent(name)]
+        for parameter, names in assets.items():
+            if STOCHASTIC_PARAMETER_REGISTRY[parameter].get(
+                    "unitblock_type") == "ThermalUnitBlock":
+                assets[parameter] = [name for name in names
+                                     if not intermittent(name)]
+        if moved:
+            assets["renewable_marginal_cost"] = assets.get(
+                "renewable_marginal_cost", []) + moved
+        return {parameter: names for parameter, names in assets.items()
+                if names != []}
 
     def optimize(self, verbose: bool = True):
         if self.sms_network is None:
@@ -954,14 +1018,8 @@ class Transformation:
                     else None
                 )
     
-                attr_name = get_attr_name(
-                    components.name,
-                    carrier,
-                    enable_thermal_units=self.enable_thermal_units,
-                    intermittent_carriers=self.intermittent_carriers,
-                    default_intermittent=renewable_carriers,
-                    nuclear_carriers=list(self.nuclear_units),
-                )
+                attr_name = self._unit_attr_name(
+                    components.name, component, carrier)
 
                 # UCBlock cannot expand a thermal unit: its commitment u_t is a
                 # binary variable and a continuous design would multiply it in
@@ -1235,15 +1293,9 @@ class Transformation:
         if components_type != "Generator":
             return size
 
-        for k, (_, row) in enumerate(components_df.iterrows()):
-            attr_name = get_attr_name(
-                components_type,
-                row.get("carrier"),
-                enable_thermal_units=self.enable_thermal_units,
-                intermittent_carriers=self.intermittent_carriers,
-                default_intermittent=renewable_carriers,
-                nuclear_carriers=list(self.nuclear_units),
-            )
+        for k, (name, row) in enumerate(components_df.iterrows()):
+            attr_name = self._unit_attr_name(
+                components_type, name, row.get("carrier"))
             if (attr_name == "IntermittentUnitBlock_parameters"
                     and bool(row.get("p_nom_extendable", False))):
                 size[k] = max(float(row["p_nom_mod"]), 0.0)
@@ -1356,6 +1408,9 @@ class Transformation:
             if "p_init" not in components_df or \
                     components_df["p_init"].isna().all():
                 free_initial_ramp(converted_dict, len(n.snapshots))
+                # the rules of a NuclearUnitBlock are made of its ramps
+                if attr_name == "ThermalUnitBlock_parameters":
+                    drop_slack_ramps(converted_dict)
             # a generator that PyPSA does not commit is on at every snapshot
             if not bool(components_df["committable"].iloc[0]):
                 fix_commitment_on(converted_dict, len(n.snapshots))
@@ -3546,6 +3601,9 @@ class Transformation:
         if not isinstance(self.capacity_expansion_ucblock, bool):
             raise TypeError("capacity_expansion_ucblock must be a boolean.")
     
+        # the generators that need a ThermalUnitBlock [see _unit_attr_name()]
+        self._thermal_features = thermal_feature_generators(n)
+
         # ---- Describe high-level problem structure ----
         self.problem_structure = describe_problem_structure(
             n,
@@ -3771,7 +3829,7 @@ class Transformation:
         self.tssb_parameter_specs = {}
         self.tssb_parameter_asset_order = {}
     
-        for parameter in self.problem_structure.get("stochastic_parameters", []):
+        for parameter, asset_names in self._stochastic_assets(n).items():
             spec = STOCHASTIC_PARAMETER_REGISTRY[parameter]
             mapping_kind = spec["mapping_kind"]
     
@@ -3788,15 +3846,6 @@ class Transformation:
                 continue
     
             if mapping_kind == "unitblock_timeseries":
-                asset_names = get_stochastic_parameter_asset_names(
-                    n=n,
-                    parameter=parameter,
-                    spec=spec,
-                    intermittent_carriers=self.intermittent_carriers,
-                    default_intermittent_carriers=renewable_carriers,
-                    enable_thermal_units=self.enable_thermal_units,
-                )
-                    
                 self.tssb_parameter_asset_order[parameter] = list(asset_names)
     
                 dss_parts.append(
@@ -4049,7 +4098,7 @@ class Transformation:
         data_mappings = []
         time_horizon = int(self.dimensions["UCBlock"]["TimeHorizon"])
 
-        for parameter in self.problem_structure.get("stochastic_parameters", []):
+        for parameter in self.tssb_parameter_specs:
             spec = STOCHASTIC_PARAMETER_REGISTRY[parameter]
             mapping_kind = spec["mapping_kind"]
 

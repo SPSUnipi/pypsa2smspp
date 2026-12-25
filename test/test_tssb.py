@@ -410,6 +410,54 @@ def test_design_cost_outside_is_refused():
         transformation.create_model(n, verbose=False)
 
 
+def test_thermal_marginal_cost_whatever_the_unit_block():
+    """
+    thermal_marginal_cost writes the costs over the scenarios of the
+    generators of thermal carriers through their unit blocks: the committable
+    coal plant is a ThermalUnitBlock, the gas plant an IntermittentUnitBlock.
+    The optimum is the one of PyPSA [see scenario_reference_objective()].
+    """
+    n = pypsa.Network()
+    n.set_snapshots(range(8))
+    n.add("Bus", "bus")
+    n.add("Load", "load", bus="bus", p_set=[60, 55, 50, 70, 95, 120, 110, 80])
+    n.add("Generator", "gas", bus="bus", carrier="gas", p_nom=90.0,
+          marginal_cost=50.0)
+    n.add("Generator", "coal", bus="bus", carrier="coal", p_nom=80.0,
+          marginal_cost=30.0, committable=True, p_min_pu=0.4,
+          start_up_cost=900.0)
+    n.add("Generator", "shedding", bus="bus", carrier="load", p_nom=1e4,
+          marginal_cost=3000.0)
+    n.set_scenarios({"low": 0.4, "high": 0.6})
+    n.generators.loc[("high", "gas"), "marginal_cost"] = 20.0
+    n.generators.loc[("high", "coal"), "marginal_cost"] = 70.0
+    reference = scenario_reference_objective(n.copy())
+
+    workdir = OUT_TEST / "tssb" / "thermal_marginal_cost"
+    workdir.mkdir(parents=True, exist_ok=True)
+    transformation = Transformation(
+        name="thermal_marginal_cost",
+        configfile=TSSB_CONFIGFILE,
+        enable_thermal_units=True,
+        workdir=workdir,
+        stochastic_parameters={"stochastic_type": "tssb",
+                               "parameters": ["thermal_marginal_cost"]},
+        overwrite=True,
+        fp_temp="smspp_{name}_temp.nc",
+        fp_log="smspp_{name}_log.txt",
+        fp_solution="smspp_{name}_solution.nc",
+        pysmspp_options={},
+    )
+    transformation.run(n, verbose=False)
+
+    assert transformation.tssb_parameter_asset_order == {
+        "thermal_marginal_cost": ["coal"],
+        "renewable_marginal_cost": ["gas"],
+    }
+    assert float(transformation.result.objective_value) == pytest.approx(
+        reference, rel=REL_TOL, abs=ABS_TOL)
+
+
 if __name__ == "__main__":
     safe_remove(OBJECTIVES_CSV)
 
