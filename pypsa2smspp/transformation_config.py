@@ -182,6 +182,9 @@ class TransformationConfig:
             # times its flow, the water released without producing being the
             # spillage, a flow of its own
             "ExactFlowToPower": lambda p_nom: np.tile([1, 0, 0], len(p_nom)),
+            # PyPSA charges the marginal cost of a StorageUnit on p_dispatch,
+            # the active power of the turbine
+            "ActivePowerCost": lambda marginal_cost: np.array([float(np.ravel(np.asarray(marginal_cost, dtype=float))[0]), 0., 0.]),
             # the spillway carries no power, which is what tells the block
             # that the unit has one [see hydroblock_dimensions()]
             "LinearTerm": lambda efficiency_dispatch, efficiency_store, snapshots_weighting: np.array([efficiency_dispatch.values.max() / snapshots_weighting.values.max(), 1 / efficiency_store.values.max() / snapshots_weighting.values.max() if efficiency_store.values.max() != 0 else 0, 0.]),

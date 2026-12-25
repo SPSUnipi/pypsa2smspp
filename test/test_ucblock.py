@@ -269,6 +269,60 @@ def test_storage_unit_marginal_cost_refused():
     with pytest.raises(ValueError, match="marginal cost"):
         transformation.run(network, verbose=False)
 
+
+def hydro_marginal_cost_network():
+    """
+    One bus over 4 hours with wind, gas at 50, a hydro reservoir with
+    inflows and a pumped hydro storage that pumps the surplus of the wind,
+    both with a marginal cost, which PyPSA charges on their dispatch only.
+    """
+    import pandas as pd
+    import pypsa
+
+    n = pypsa.Network()
+    n.set_snapshots(pd.RangeIndex(4))
+    n.add("Bus", "bus")
+    n.add("Load", "load", bus="bus", p_set=[40.0, 80.0, 30.0, 90.0])
+    n.add("Generator", "wind", bus="bus", p_nom=100.0,
+          p_max_pu=[1.0, 0.1, 0.9, 0.0])
+    n.add("Generator", "gas", bus="bus", p_nom=200.0, marginal_cost=50.0)
+    n.add("StorageUnit", "hydro", bus="bus", carrier="hydro", p_nom=30.0,
+          max_hours=3.0, p_min_pu=0.0, efficiency_dispatch=0.9,
+          inflow=10.0, state_of_charge_initial=30.0,
+          cyclic_state_of_charge=False, marginal_cost=20.0)
+    n.add("StorageUnit", "phs", bus="bus", carrier="PHS", p_nom=40.0,
+          max_hours=4.0, p_min_pu=-1.0, efficiency_store=0.8,
+          efficiency_dispatch=0.9, state_of_charge_initial=0.0,
+          cyclic_state_of_charge=False, marginal_cost=5.0)
+    return n
+
+
+def test_hydro_marginal_cost():
+    """
+    The marginal cost of a hydro StorageUnit is the ActivePowerCost of the
+    turbine of its HydroUnitBlock: SMS++ has the optimum of PyPSA, of which
+    that cost is more than a tenth.
+    """
+    network = hydro_marginal_cost_network()
+    network.optimize(solver_name="highs", include_objective_constant=True)
+    dispatch = network.storage_units_t.p_dispatch
+    cost = float((dispatch * network.storage_units.marginal_cost).sum().sum())
+    assert cost > 0.1 * network.objective
+    assert network.storage_units_t.p_store["phs"].sum() > 0
+
+    transformation = Transformation(
+        capacity_expansion_ucblock=True,
+        workdir=OUT_TEST,
+        name="hydro_marginal_cost",
+        overwrite=True,
+        fp_temp="smspp_{name}_temp.nc",
+        configfile="auto",
+    )
+    transformation.run(hydro_marginal_cost_network(), verbose=False)
+
+    assert float(transformation.result.objective_value) == pytest.approx(
+        network.objective, rel=REL_TOL, abs=ABS_TOL)
+
 @pytest.mark.parametrize("dynamic", [False, True], ids=["static", "dynamic"])
 def test_free_capacity_with_minimum_output_is_refused(dynamic):
     """
